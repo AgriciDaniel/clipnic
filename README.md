@@ -2,6 +2,8 @@
 
 ![Clipnic Studio: the CLIPNIC title shot in the preview, a filmstrip, sound and effects timeline, and an agent team reporting its work in the chat](docs/assets/clipnic-cover.png)
 
+https://github.com/user-attachments/assets/dc4ddc2b-b49f-406b-a442-5d261a110f09
+
 An AI video editor you direct in plain words. Tell an AI team of agents what video you want, edit video by transcript, add captions, run Final Check and export with FFmpeg, or connect Claude Code and Codex over MCP.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
