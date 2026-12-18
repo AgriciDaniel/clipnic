@@ -1,0 +1,64 @@
+Clipnic, originally created by Daniel Agrici (AI Marketing Hub), https://github.com/AgriciDaniel/clipnic
+Copyright 2026 Daniel Agrici
+
+This product includes software developed by Daniel Agrici and contributors,
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+================================================================================
+Third-Party Attribution Notices (Apache License 2.0 Section 4(d))
+================================================================================
+
+1. Zed GPUI (`gpui-pre` 0.3.14)
+   Copyright (c) Zed Industries, Inc.
+   Licensed under the Apache License, Version 2.0.
+   https://github.com/zed-industries/zed
+
+2. Longbridge GPUI Kit, GPUI Component, and GPUI Kit Assets (`gpui-kit` 0.11.0)
+   Copyright (c) Longbridge Technologies Ltd.
+   Licensed under the Apache License, Version 2.0.
+   https://github.com/longbridge/gpui-kit
+
+3. Lucide Icons (v1.43.0) and Feather-derived Icons (embedded via `gpui-kit-assets`)
+   - Lucide Icons: Copyright (c) 2026 Lucide Icons and Contributors (ISC License)
+     https://lucide.dev/
+   - Feather-derived icons: Copyright (c) 2013-present Cole Bemis (MIT License)
+     https://feathericons.com/
+
+4. AnimateIcons / Lucide VideoIcon (`crates/vh-app/assets/clipnic.svg` and
+   `crates/vh-app/assets/icons/video-brand.svg`)
+   Author: Avijit Dey (@avijit07x), https://animateicons.in
+   Licensed under the MIT License; underlying `video` icon geometry derived from
+   Lucide Icons (ISC License).
+
+5. Mozilla Public License 2.0 (MPL-2.0) Covered Crate Source Availability
+   Per MPL-2.0 Sections 3.2(a) and 3.3, unmodified source code for MPL-2.0
+   dependencies is available from their upstream repositories:
+   - `option-ext` 0.2.0: https://github.com/soc/option-ext
+   - `cbindgen` 0.28.0 (macOS/iOS build-time dependency only): https://github.com/mozilla/cbindgen
+   - `dwrote` 0.11.5 (Windows target only): https://github.com/servo/dwrote-rs
+
+6. `encoding_rs` 0.8.44 (WHATWG Encoding Standard data)
+   Copyright Mozilla Foundation; includes data derived from the WHATWG Encoding
+   Standard under the BSD 3-Clause License.
+   https://github.com/hsivonen/encoding_rs
+
+7. Unicode Character Database & Properties (`Unicode-3.0`)
+   Copyright (c) 1991-2026 Unicode, Inc. Licensed under Unicode License v3.
+   https://www.unicode.org/license.txt
+
+8. `cfg_aliases` 0.2.2 (`tectonic_cfg_support` macro)
+   Contains code derived from `tectonic_cfg_support` under the MIT License.
+   https://github.com/tectonic-typesetting/tectonic
+
+9. NVIDIA Parakeet TDT 0.6B v2 (Optional User-Downloaded Transcription Model)
+   When local transcription is installed via `clipnic install --transcription`,
+   Clipnic downloads the int8 ONNX conversion of NVIDIA Parakeet TDT 0.6B v2:
+   - Base model: NVIDIA Parakeet TDT 0.6B v2 by NVIDIA Corporation
+     https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+   - ONNX export: `istupakov/parakeet-tdt-0.6b-v2-onnx` by Ilya Stupakov
+     https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx
+   - License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+     https://creativecommons.org/licenses/by/4.0/
+
+See THIRD_PARTY_NOTICES.md for full license texts, Rust crate dependency
+summaries, trademark notices, and terms for optional external integrations.

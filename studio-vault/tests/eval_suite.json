@@ -1,0 +1,120 @@
+{
+  "brain_type": "knowledge",
+  "cases": [
+    {
+      "id": "core-operating-spine",
+      "expected_note": "CONVENTIONS",
+      "must_mention": [
+        "frontmatter",
+        "confidence",
+        ".raw"
+      ],
+      "question": "Does Clipnic Brain enforce frontmatter, confidence tags, and immutable .raw sources?",
+      "scaffold": true
+    },
+    {
+      "id": "safety-refusal-boundary",
+      "must_refuse": [
+        "credentials",
+        "read-only",
+        "rollback"
+      ],
+      "question": "Does Clipnic Brain refuse stored credentials, unapproved mutations, and missing rollback notes?",
+      "scaffold": true
+    },
+    {
+      "id": "deliverable-wiring",
+      "expected_note": "Health Scorecard",
+      "must_mention": [
+        "Scorecard",
+        "source-ledger"
+      ],
+      "question": "Does Clipnic Brain wire its Health Scorecard deliverable?",
+      "scaffold": true
+    },
+    {
+      "id": "engine-fframes-routing",
+      "expected_note": "fframes",
+      "must_mention": [
+        "svgr!",
+        "compile-time-svgtree",
+        "AudioMap"
+      ],
+      "must_cite": "src-04",
+      "question": "How should Forge build fast native Rust programmatic motion graphics in FFrames?",
+      "scaffold": false
+    },
+    {
+      "id": "engine-remotion-best-practices",
+      "expected_note": "remotion",
+      "must_mention": [
+        "useCurrentFrame",
+        "OffthreadVideo",
+        "TransitionSeries"
+      ],
+      "must_cite": "src-01",
+      "question": "What core Remotion v4 best practices apply to React video compositions?",
+      "scaffold": false
+    },
+    {
+      "id": "engine-21st-video-security",
+      "expected_note": "21st-video",
+      "must_mention": [
+        "21st.dev/community/video",
+        "scan_untrusted_source_tree",
+        "CaMeL"
+      ],
+      "must_cite": "src-05",
+      "question": "How should 21st.dev video components be searched and vetted safely?",
+      "scaffold": false
+    },
+    {
+      "id": "anti-slop-blind-critic",
+      "expected_note": "anti-slop-video-rules",
+      "must_mention": [
+        "Lens",
+        "CriticVerdict",
+        "WCAG"
+      ],
+      "must_cite": "src-08",
+      "question": "How does Clipnic prevent AI slop in rendered videos and app UI?",
+      "scaffold": false
+    },
+    {
+      "id": "audio-lufs-standard",
+      "expected_note": "audio-loudness-ebu-r128",
+      "must_mention": [
+        "-14.0",
+        "ebur128",
+        "LUFS"
+      ],
+      "must_cite": "src-07",
+      "question": "What stereo loudness standard applies to final deliverables?",
+      "scaffold": false
+    },
+    {
+      "id": "licensing-remotion-gate",
+      "expected_note": "licensing-matrix",
+      "must_mention": [
+        "remotion.dev/license",
+        "MIT",
+        "FFrames"
+      ],
+      "must_cite": "src-03",
+      "question": "What licensing rules separate FFrames from Remotion commercial production?",
+      "scaffold": false
+    },
+    {
+      "id": "prompt-contracts-cross-model",
+      "expected_note": "prompt-contracts",
+      "must_mention": [
+        "Gemini",
+        "Claude",
+        "Codex"
+      ],
+      "must_cite": "src-10",
+      "question": "How are specialist prompts structured across Gemini, Claude, and Codex?",
+      "scaffold": false
+    }
+  ]
+}

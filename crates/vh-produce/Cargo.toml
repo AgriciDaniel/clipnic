@@ -1,0 +1,30 @@
+[package]
+name = "vh-produce"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hex.workspace = true
+jiff.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ulid.workspace = true
+vh-codefilm.workspace = true
+vh-core.workspace = true
+vh-edl.workspace = true
+vh-ledger.workspace = true
+vh-media.workspace = true
+vh-runtime.workspace = true
+vh-timeline.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

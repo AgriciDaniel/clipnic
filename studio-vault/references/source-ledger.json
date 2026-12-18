@@ -1,0 +1,434 @@
+{
+  "version": 1,
+  "status": "researched",
+  "domain": "Multi-engine desktop video production (Talking-Head, FFrames Rust, Remotion + 21st.dev, Anti-Slop QC, Cross-Model AI Team)",
+  "refresh_cadence": "monthly and on major FFrames, Remotion, 21st.dev, or AI model releases",
+  "sources": [
+    {
+      "id": "src-01",
+      "title": "Remotion Fundamentals and Frame Model",
+      "url": "https://www.remotion.dev/docs/the-fundamentals",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Remotion renders React compositions once per frame as a pure function of useCurrentFrame().",
+        "Compositions declare width, height, fps, and durationInFrames; interpolate() and spring() drive deterministic motion."
+      ],
+      "raw_path": ".raw/sources/src-01.md"
+    },
+    {
+      "id": "src-02",
+      "title": "Remotion AI Prompts and Agent Skills",
+      "url": "https://www.remotion.dev/docs/ai/skills",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Remotion publishes official LLM skills and rules (remotion-dev/skills) covering clamped interpolate, fps-aware spring, OffthreadVideo, and TransitionSeries."
+      ],
+      "raw_path": ".raw/sources/src-02.md"
+    },
+    {
+      "id": "src-03",
+      "title": "Remotion Source-Available Company Licence",
+      "url": "https://www.remotion.dev/license",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Remotion uses a source-available licence requiring a paid Company licence above free eligibility thresholds; verify before commercial team production."
+      ],
+      "raw_path": ".raw/sources/src-03.md"
+    },
+    {
+      "id": "src-04",
+      "title": "FFrames Rust Programmatic Video Repository",
+      "url": "https://github.com/dmtrKovalenko/fframes",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "dmtrKovalenko/fframes is an MIT-licensed Rust programmatic video framework using svgr! SVG trees, compile-time-svgtree caching, tiny-skia CPU, and Skia GPU (Vulkan) rendering.",
+        "FFrames supports AudioMap ducking/limiting, 3D/shader layers, and agent-readable PNG contact sheet diagnostics via cargo-fframes."
+      ],
+      "raw_path": ".raw/sources/src-04.md"
+    },
+    {
+      "id": "src-05",
+      "title": "21st.dev Community Video and Component Registry",
+      "url": "https://21st.dev/community/video",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "21st.dev hosts a searchable React/Tailwind/Remotion video component registry covering Titles and Phrases, Interface and Cursors, Backgrounds and Transitions, Numbers and Data, and Devices/CTAs.",
+        "Search-first via 21st CLI/MCP avoids hand-writing UI/motion; fetched third-party component code must pass untrusted-code security inspection."
+      ],
+      "raw_path": ".raw/sources/src-05.md"
+    },
+    {
+      "id": "src-06",
+      "title": "FFmpeg Documentation and Filtergraph Reference",
+      "url": "https://ffmpeg.org/ffmpeg-filters.html",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "FFmpeg ebur128 measures integrated stereo loudness, silencedetect finds dead head/tail intervals, and overlay/xfade composite alpha graphics cleanly."
+      ],
+      "raw_path": ".raw/sources/src-06.md"
+    },
+    {
+      "id": "src-07",
+      "title": "EBU R 128 Loudness Normalisation Specification",
+      "url": "https://tech.ebu.ch/publications/r128",
+      "source_type": "standards",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "EBU R 128 defines integrated loudness (LUFS) and true peak metering; YouTube/online creator masters target -14.0 LUFS stereo with true peak headroom."
+      ],
+      "raw_path": ".raw/sources/src-07.md"
+    },
+    {
+      "id": "src-08",
+      "title": "W3C WCAG 2.2 Accessibility Guidelines",
+      "url": "https://www.w3.org/TR/WCAG22/",
+      "source_type": "standards",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "WCAG 2.2 AA requires at least 4.5:1 text contrast, keyboard operability, visible focus, and reduced-motion support for desktop UI and video captions."
+      ],
+      "raw_path": ".raw/sources/src-08.md"
+    },
+    {
+      "id": "src-09",
+      "title": "Anthropic Claude Prompting Best Practices",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Explain the motivation behind prompt rules, use numbered steps when sequence matters, and avoid legacy over-emphatic tool directives that cause overtriggering."
+      ],
+      "raw_path": ".raw/sources/src-09.md"
+    },
+    {
+      "id": "src-10",
+      "title": "Google Gemini Prompt Design and Long Context Caching",
+      "url": "https://aistudio.google.com/docs/long-context.md",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Place fixed reference documents first and the specific task last to maximize Gemini 4 implicit prefix caching (95% discount above 4,096 tokens) and comprehension."
+      ],
+      "raw_path": ".raw/sources/src-10.md"
+    },
+    {
+      "id": "src-11",
+      "title": "OpenAI Codex and Responses Prompt Engineering Guide",
+      "url": "https://developers.openai.com/api/docs/guides/prompt-engineering.md",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Effective coding briefs state concrete target behavior, exact file paths, constraints, and explicit verification commands."
+      ],
+      "raw_path": ".raw/sources/src-11.md"
+    },
+    {
+      "id": "src-12",
+      "title": "Model Context Protocol 2026-07-28 Specification",
+      "url": "https://modelcontextprotocol.io/specification",
+      "source_type": "standards",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Stateless MCP 2.0 (2026-07-28) supports direct JSON-RPC 2.0 tool calls over STDIO/loopback HTTP with optional legacy initialize compatibility."
+      ],
+      "raw_path": ".raw/sources/src-12.md"
+    },
+    {
+      "id": "src-13",
+      "title": "Design Brain Craft Catalog, Anti-Slop Banlist, and 38 Design Minds (Snapshot 2026-12-08)",
+      "url": "https://github.com/AI-Marketing-Hub/design-brain",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "practitioner",
+      "claims": [
+        "Design Brain snapshot 2026-12-08 provides curated open-source UI/motion/3D/type repo picks (Design Craft/INDEX.md), an explicit anti-slop banlist (SLOP-BANLIST.md), a four-gate prompting workflow (PROMPTING.md), and 9 critique boards (D1 to D9) across 38 Design Mind dossiers."
+      ],
+      "raw_path": ".raw/sources/src-13.md"
+    },
+    {
+      "id": "src-14",
+      "title": "Google Flow Brain Offline Preflight Scripts",
+      "url": "https://labs.google/fx/tools/flow",
+      "source_type": "practitioner",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "practitioner",
+      "claims": [
+        "Deterministic non-submitting offline helpers (flow_project.py, flow_studio.py, review_clip.py, plus lint_vault.py for vault verification) validate Flow shot packets, continuity constraints, and operator clip reviews locally with zero browser automation or unapproved spend."
+      ],
+      "raw_path": ".raw/sources/src-14.md"
+    },
+    {
+      "id": "src-15",
+      "title": "JuneYaooo/rea-video Reference Video Decomposition",
+      "url": "https://github.com/JuneYaooo/rea-video",
+      "source_type": "practitioner",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "practitioner",
+      "claims": [
+        "JuneYaooo/rea-video decomposes reference videos into shot and beat segments with OCR and transcript extraction written to a structured VIDEO.md blueprint.",
+        "Offline decomposition separates forensic layout and timing analysis from downstream code rendering without requiring hosted SaaS APIs."
+      ],
+      "raw_path": ".raw/sources/src-15.md"
+    },
+    {
+      "id": "src-16",
+      "title": "NiazMorshed2007/reanimate Visual-Diff Motion Cloning Loop",
+      "url": "https://github.com/NiazMorshed2007/reanimate",
+      "source_type": "practitioner",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "practitioner",
+      "claims": [
+        "NiazMorshed2007/reanimate runs an iterative visual-diff motion cloning loop using frame and SSIM comparisons to refine code-rendered motion graphics against target keyframes.",
+        "Bounded local frame-diff loops catch motion geometry, pacing, and layout drift before full-sequence encoding."
+      ],
+      "raw_path": ".raw/sources/src-16.md"
+    },
+    {
+      "id": "src-17",
+      "title": "reanimate/reanimate BSD-3-Clause Haskell SVG and LaTeX Engine",
+      "url": "https://github.com/reanimate/reanimate",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "reanimate/reanimate is a BSD-3-Clause licensed Haskell programmatic SVG and LaTeX animation engine suited to mathematical and high-precision vector motion.",
+        "Because GHC and TeX Live/LaTeX add roughly a 3 GB disk footprint, Haskell Reanimate is opt-in only with Rust FFrames (src-04) as the default lightweight fallback."
+      ],
+      "raw_path": ".raw/sources/src-17.md"
+    },
+    {
+      "id": "src-18",
+      "title": "alchaincyf/huashu-art-motion Editorial Motion Graphics System",
+      "url": "https://github.com/alchaincyf/huashu-art-motion",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "alchaincyf/huashu-art-motion (v1.3.2, pinned commit ca7faa69ef7fd4e811a097ed4363d04810767157) licenses engine code under MIT while explicitly excluding bundled character art and third-party font assets from MIT redistribution.",
+        "It provides Dual-Track Open-Field vs Rail Track authoring, storyboard-first --stills preview, deterministic Playwright renderFrame(t) capture, 35+ Art Style Recipes, 9 Explainer Grammars, and storyboard_lint.py/clip_lint.py/qa.py/film_gate.py/deliver.py anti-slideshow quality gates.",
+        "Synced from the locally hardened English-upgraded Huashu Best One suite into ~/.local/share/video-hub-pro/engines/huashu-art-motion sharing ~/.local/share/video-hub-pro/venvs/huashu-suite/ and ~/.local/share/video-hub-pro/node/huashu-node-modules/."
+      ],
+      "raw_path": ".raw/sources/src-18.md"
+    },
+    {
+      "id": "src-19",
+      "title": "Dinoctor and dinoctor-mcp Visual Self-Inspection Directing Pattern",
+      "url": "https://dinoctor.com/",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "practitioner",
+      "claims": [
+        "Dinoctor establishes a visual self-inspection verify-before-moving-on pattern (studio_look_at_shot) so every shot is visually verified before advancing.",
+        "Its documentary directing grammar pairs shot templates, line-by-line VOICE blocks, a multi-scene timeline, live-tap SOUNDS cueing, and direct canvas transform handles."
+      ],
+      "raw_path": ".raw/sources/src-19.md"
+    },
+    {
+      "id": "src-20",
+      "title": "OpenMontageInc/OpenMontage AGPL-3.0 External BYO Reference",
+      "url": "https://github.com/OpenMontageInc/OpenMontage",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "OpenMontageInc/OpenMontage is licensed under AGPL-3.0 and is restricted strictly to External BYO Only usage with zero code copied into Video Hub Pro.",
+        "It serves solely as clean-room architectural inspiration for zero-key open archival sourcing and declarative YAML stage-approval gates."
+      ],
+      "raw_path": ".raw/sources/src-20.md"
+    },
+    {
+      "id": "src-21",
+      "title": "tonbistudio/sous-chef Screen-Recording Rough-Cut Workflow",
+      "url": "https://github.com/tonbistudio/sous-chef",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "tonbistudio/sous-chef is an MIT-licensed screen-recording rough-cut workflow using 35ms/50ms word-edge padding, 20ms audio micro-crossfades, and repeated-take flub pruning.",
+        "It compiles Smart Zooms into deterministic ClipKeyframe tracks, supports Draw-on-Frame visual context, and gates timeline edits behind review-before-commit suggestions."
+      ],
+      "raw_path": ".raw/sources/src-21.md"
+    },
+    {
+      "id": "src-22",
+      "title": "Leonxlnx/earshot Local CPU Procedural SFX Engine",
+      "url": "https://github.com/Leonxlnx/earshot",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "Leonxlnx/earshot (1.0.0, MIT License, pinned commit 7a7f7c5c70d4a763a1eca4b3666af7c77e313f97) provides 100% local CPU-only procedural SFX synthesis (make: 922 sounds in 384 families; sfx/kit: 252 film bank sounds; 99 cookbook recipes; build/fit) plus an optional local CPU listening critic (describe using CLAP laion/larger_clap_general Apache-2.0 and MIT AudioSet AST MIT/ast-finetuned-audioset-10-10-0.4593 BSD-3-Clause).",
+        "Synthesized audio is commercial-safe and owned by the renderer with zero attribution required (earshot fit outputs inherit the input recording license).",
+        "CRITICAL PyPI Safety: PyPI earshot is an unrelated third-party package; always install strictly pinned via earshot @ git+https://github.com/Leonxlnx/earshot@7a7f7c5c70d4a763a1eca4b3666af7c77e313f97 into ~/.local/share/video-hub-pro/venvs/earshot."
+      ],
+      "raw_path": ".raw/sources/src-22.md"
+    },
+    {
+      "id": "src-23",
+      "title": "iwe-org/iwe Pure-Rust Markdown Arena-Graph PKM and MCP Server",
+      "url": "https://github.com/iwe-org/iwe",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "iwe-org/iwe (Apache-2.0, pinned HEAD 4dad0a10355ff196bb97ed51ff52e2bf375ab6bd) is a pure-Rust Markdown arena-graph PKM, LSP, CLI, and MCP server compatible directly with studio-vault/Conversations/ and studio-vault/wiki/ with zero Node/Python runtime overhead."
+      ],
+      "raw_path": ".raw/sources/src-23.md"
+    },
+    {
+      "id": "src-24",
+      "title": "zed-industries/awesome-gpui Curated GPUI Ecosystem Reference",
+      "url": "https://github.com/zed-industries/awesome-gpui",
+      "source_type": "practitioner",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "practitioner",
+      "claims": [
+        "zed-industries/awesome-gpui (pinned HEAD ed1edd5823b5350249977f66e8cffde1f0f6564e) is a curated GPUI ecosystem reference tracking component libraries, crates, and patterns for Video Hub Pro's Rust GPUI shell."
+      ],
+      "raw_path": ".raw/sources/src-24.md"
+    },
+    {
+      "id": "src-25",
+      "title": "SubtitleEdit/subtitleedit Captioning Companion and QC Rule Reference",
+      "url": "https://github.com/SubtitleEdit/subtitleedit",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "SubtitleEdit/subtitleedit (pinned HEAD 7222520b10135d240a449d14ee64cd65a49ad073) carries mixed licensing (MIT core, GPL-3.0 plugins, LGPL-3.0 libse) and is restricted to an optional external Linux Flatpak companion only.",
+        "Four pure-Rust caption QC rules (CPS reading-speed bounds, max line length and two-line break checks, minimum/maximum cue duration, and overlapping-cue/gap validation) are ported natively into vh-transcript with zero .NET runtime bloat."
+      ],
+      "raw_path": ".raw/sources/src-25.md"
+    },
+    {
+      "id": "src-26",
+      "title": "AgriciDaniel/youtubepro Local-First YouTube Research and Packaging Studio",
+      "url": "https://github.com/AgriciDaniel/youtubepro",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "AgriciDaniel/youtubepro (Apache-2.0, HEAD 63cd9b9c2ad19b9941a763be3d5cfcbd9bc13b25, https://github.com/AgriciDaniel/youtubepro, read-only local checkout outside the vault) provides local-first YouTube research analytics, a source-video grid, script teleprompter, packaging workspace, and 16:9 thumbnail brief studio.",
+        "Its evidence-grounded AI insights explicitly separate observed evidence, inference, and YouTube Studio metrics while keeping API keys strictly server-side or injected at run time from a secret store."
+      ],
+      "raw_path": ".raw/sources/src-26.md"
+    },
+    {
+      "id": "src-27",
+      "title": "NandhaKishorM/laya Calibrated System-1 Decision Engine",
+      "url": "https://github.com/NandhaKishorM/laya",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "NandhaKishorM/laya (v0.6.0, Apache-2.0, pinned commit a3f64e75e727179cb1ea330ccc73d1ce7325c174) is a 421M ModernBERT-large + RLCD calibrated probability System-1 decision engine with laya.Agent() classic encoder, optional VegaAgent, laya.evals pure-NumPy calibration metrics (ece, brier, aurc, selective_accuracy), and 13 folded fitted heads including prompt-injection-guard, agent-gate, and model-routing.",
+        "Video Hub Pro provisions Laya Option A CPU-only in ~/.local/share/video-hub-pro/venvs/laya (torch==2.15.0+cpu, zero CUDA wheels to avoid Maxine NIM GPU VRAM conflicts, zero 850 MB HF checkpoint pre-download; weights opt-in via vh laya warmup)."
+      ],
+      "raw_path": ".raw/sources/src-27.md"
+    },
+    {
+      "id": "src-28",
+      "title": "alchaincyf/huashu-motion Commercial Product-Launch Film Engine",
+      "url": "https://github.com/alchaincyf/huashu-motion",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "alchaincyf/huashu-motion (v0.6.1, pinned commit eae3d7ff7195b03eba2c386e9c5f163696abc28e, synced at ~/.local/share/video-hub-pro/engines/huashu-motion) licenses core code under MIT for macro 30s-60s commercial product-launch films via the om CLI, paused GSAP 3.14.2 timeline, three.js r186 (MIT), 27 SIL OFL 1.1 fonts, 12 upstream starter templates (11 synced locally; storytime excluded), 20 motion languages, and the Point at the Frame (om studio, om inbox, om look) loop.",
+        "Non-MIT likeness exclusion applies to the bean Huashu cartoon character (toon.js, storytime, and demo films); the royalty-free music catalog (music/catalog.json, music/LICENSE.md) provides 11 CC0-style AI-generated tracks downloaded on demand from GitHub Release music-v1 (zero .mp3 in git), as-is with no Content-ID warranty and an explicit prohibition on YouTube Content ID registration, logged in AssetRightsRecord.",
+        "Synced from the locally hardened English-upgraded Huashu Best One suite sharing ~/.local/share/video-hub-pro/venvs/huashu-suite/ and ~/.local/share/video-hub-pro/node/huashu-node-modules/ under offline kernel sandboxing."
+      ],
+      "raw_path": ".raw/sources/src-28.md"
+    },
+    {
+      "id": "src-29",
+      "title": "alchaincyf/nuwa-skill Cognitive Mental-Model Distiller Meta-Skill",
+      "url": "https://github.com/alchaincyf/nuwa-skill",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "alchaincyf/nuwa-skill (v2.0.2, MIT, pinned commit f6bd92f972c79cf40b967551170be16c8b2b0e51, synced at ~/.local/share/video-hub-pro/engines/nuwa-skill) is a 6-dimensional cognitive mental-model distiller meta-skill (01-writings.md..06-timeline.md, Blind Prior Snapshot 00-prior.md, Holdout exam research/holdout.md, 7-element extraction with >=25% failures/regrets and explicit epistemic limits, quality_check.py, dual-agent blind A/B validation written to FIDELITY.md).",
+        "Every generated director skill requires mandatory human diff approval before promotion into active skills with zero auto-promotion of untrusted web text.",
+        "Synced from the locally hardened English-upgraded Huashu Best One suite sharing ~/.local/share/video-hub-pro/venvs/huashu-suite/ for deterministic quality checks."
+      ],
+      "raw_path": ".raw/sources/src-29.md"
+    },
+    {
+      "id": "src-30",
+      "title": "alchaincyf/huashu-design HTML-Native Visual Design, Decks, and Exporters",
+      "url": "https://github.com/alchaincyf/huashu-design",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "alchaincyf/huashu-design (v3.5.0, MIT code, pinned commit 43dc901889c24750a5661fd8defdd98695c57155, synced at ~/.local/share/video-hub-pro/engines/huashu-design) delivers HTML-native prototypes, UI mockups, 1920x1080 HTML decks, editable PPTX/PDF exports, infographics, and App Store shots using 100 HTML style specimens across 7 categories (web: 20, ppt: 20, info: 20, app: 12, east: 12, xhs: 8, paradigm: 8) and 7 Narrow Bridges.",
+        "Deterministic QA and exporters include design_lint.py (check/compare/ledger readability floors and chrome linting), Route A export_deck_pptx.mjs (html2pptx.js + pptxgenjs LAYOUT_WIDE 960pt x 540pt with 4 hard HTML constraints), Route B pptx_from_rendered.py (post-layout getBoundingClientRect with zero HTML rewrites and client .pptx master inheritance), export_deck_pdf.mjs, export_deck_stage_pdf.mjs, appstore_render.py, offline.py, and capabilities.py on unified ~/.local/share/video-hub-pro/venvs/huashu-suite/ and ~/.local/share/video-hub-pro/node/huashu-node-modules/.",
+        "PolyForm Shield 1.0.0 exclusion applies to assets/style-specimens/xhs/_kit/stickers/ (alchaincyf/huashu-bird-sticker, never shipped in Video Hub Pro); SSRF and origin guardrails restrict ref_board.py to validated public HTTPS URLs, restrict offline.py to vendored or trusted origins, sanitize external SVGs, and keep scripts/cloud/ disabled by default."
+      ],
+      "raw_path": ".raw/sources/src-30.md"
+    },
+    {
+      "id": "src-31",
+      "title": "alchaincyf/darwin-skill Autonomous Behavioral Skill Evolution Loop",
+      "url": "https://github.com/alchaincyf/darwin-skill",
+      "source_type": "official",
+      "retrieved": "2026-12-14",
+      "refresh_due": "2027-01-13",
+      "confidence": "evidence-based",
+      "claims": [
+        "alchaincyf/darwin-skill (v3.0.3, MIT, pinned commit 92669bde044441ad025b7ea223ae5523b84642b9, synced at ~/.local/share/video-hub-pro/engines/darwin-skill) provides a stdlib-only CLI (scripts/darwin.py check|pair|tally) and offline 2x HiDPI result-card screenshotter (scripts/screenshot.mjs resolving playwright via shared NODE_PATH ~/.local/share/video-hub-pro/node/huashu-node-modules/).",
+        "Enforces an E0-E3 evidence ladder (E0 static audit, E1 doc review triage, E2 isolated behavioral blind judging required for keep/revert, E3 user-approved live check), 5 explicit approval gates (Rollback Setup, Test Suite Sign-off, Baseline Sign-off, Exploratory Rewrite, Final Sign-off), an operational Immutable Zone protecting voice and safety invariants, <untrusted_artifact> fencing, physical workspace isolation with zero dev/holdout leakage, and reversible git revert HEAD rollbacks."
+      ],
+      "raw_path": ".raw/sources/src-31.md"
+    }
+  ]
+}

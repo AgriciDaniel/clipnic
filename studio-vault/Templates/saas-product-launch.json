@@ -1,0 +1,387 @@
+{
+  "schema_version": "1.0.0",
+  "id": "saas-product-launch",
+  "title": "SaaS Product Launch and Live UI Walkthrough",
+  "description": "16:9 1080p 60fps launch template combining Remotion plus 21st.dev hero scenes with Sous Chef screen-recording rough cuts, ClipKeyframe Smart Zooms, Draw-on-Frame inspection, and studio_timeline_suggest review-before-commit.",
+  "aspect_ratio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 60,
+  "recommended_engine": "remotion-21st",
+  "style_pack": "Porcelain Coral",
+  "audio_targets": {
+    "integrated_lufs": -14.0,
+    "tolerance_lufs": 0.3,
+    "true_peak_dbtp": -1.5,
+    "music_duck_db": -22.0,
+    "word_edge_pad_leading_ms": 35,
+    "word_edge_pad_trailing_ms": 50,
+    "cut_crossfade_ms": 20,
+    "sync_link_locked": true,
+    "voice_polish_chain": "sous-chef-clean-vo"
+  },
+  "stage_gates": [
+    {
+      "stage": "component-discovery-and-scan",
+      "owner": "motion",
+      "required_tool": "21st_search_and_camel_scan",
+      "criteria": "Search 21st.dev/community/video first, run scan_untrusted_source_tree on fetched TSX, and surface Remotion Company licence status before commercial renders."
+    },
+    {
+      "stage": "pii-and-secret-redaction",
+      "owner": "screen-editor",
+      "required_tool": "studio_look_at_shot",
+      "criteria": "Confirm API keys, browser bookmarks, emails, and private tokens are blurred or cropped out of all screen captures."
+    },
+    {
+      "stage": "sous-chef-suggest-review",
+      "owner": "screen-editor",
+      "required_tool": "studio_timeline_suggest",
+      "criteria": "Propose 35ms/50ms transcript rough cuts, 20ms audio crossfades, and ClipKeyframe Smart Zooms for 1-click Accept All or per-item Accept/Reject collapsed into 1 atomic TimelineHistory Undo step."
+    },
+    {
+      "stage": "per-scene-visual-inspection",
+      "owner": "director",
+      "required_tool": "studio_look_at_shot",
+      "criteria": "Verify every UI zoom target against Draw-on-Frame annotations (work/inspect/annotated-<ms>.png) and confirm safe margins and contrast before advancing."
+    },
+    {
+      "stage": "blind-critic-and-scout-gate",
+      "owner": "lens-and-scout",
+      "required_tool": "contact_sheet_and_ebur128",
+      "criteria": "Pass Lens blind critique (ship) and Scout full-decode plus -14.0 +/- 0.3 LUFS gate before HumanAccepted export."
+    }
+  ],
+  "tracks": [
+    {
+      "id": "V1",
+      "kind": "video",
+      "role": "remotion-21st-hero-and-60fps-screen-capture",
+      "sync_link": "VOICE"
+    },
+    {
+      "id": "V2",
+      "kind": "video",
+      "role": "inset-proof-cards-and-device-mockups",
+      "sync_link": "VOICE"
+    },
+    {
+      "id": "G1",
+      "kind": "graphics",
+      "role": "callout-badges-cursors-and-captions",
+      "safe_zone": {
+        "margin_x_pct": 8,
+        "margin_y_pct": 10
+      }
+    },
+    {
+      "id": "VOICE",
+      "kind": "audio",
+      "role": "product-narrator-voiceover",
+      "duck_target": false
+    },
+    {
+      "id": "MUSIC",
+      "kind": "audio",
+      "role": "crisp-modern-bed",
+      "duck_under": "VOICE",
+      "duck_db": -22.0
+    },
+    {
+      "id": "SOUNDS",
+      "kind": "audio",
+      "role": "ui-click-and-transition-sfx",
+      "duck_under": "VOICE",
+      "duck_db": -14.0
+    }
+  ],
+  "scenes": [
+    {
+      "scene_id": "scene-01",
+      "tab_label": "Scene 1",
+      "title": "Product Hook and Outcome Reveal",
+      "duration_sec": 6.0,
+      "shot_progression": "payoff-preview -> establishing",
+      "voice_blocks": [
+        {
+          "block_id": "v1-01",
+          "start_sec": 0.2,
+          "end_sec": 5.5,
+          "intent": "Name the concrete user outcome in one crisp sentence over the finished UI state."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s1-hero-mockup",
+          "track": "V1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["remotion-21st"],
+          "media_kind": "token-matched-product-hero-card",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s1-hero-mockup",
+          "move_preset": "slow-push-in",
+          "follow_with_hold_sec": 2.0,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.48,
+            "scale": 1.08,
+            "ease_in_ms": 450,
+            "ease_out_ms": 550
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 0.15,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "clean-interface-chime"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-02",
+      "tab_label": "Scene 2",
+      "title": "Problem Framing",
+      "duration_sec": 9.0,
+      "shot_progression": "medium -> detail",
+      "voice_blocks": [
+        {
+          "block_id": "v2-01",
+          "start_sec": 0.2,
+          "end_sec": 8.4,
+          "intent": "Show the manual bottleneck or fragmented workflow viewers immediately recognize."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s2-problem-graphic",
+          "track": "V1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["remotion-21st"],
+          "media_kind": "before-state-comparison-board",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s2-problem-graphic",
+          "move_preset": "comprehension-hold",
+          "follow_with_hold_sec": 3.5,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.5,
+            "scale": 1.0,
+            "ease_in_ms": 300,
+            "ease_out_ms": 300
+          }
+        }
+      ],
+      "sound_cues": [],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-03",
+      "tab_label": "Scene 3",
+      "title": "Live UI Walkthrough with Sous Chef Smart Zooms",
+      "duration_sec": 24.0,
+      "shot_progression": "establishing -> proof-punch-in -> context-pull-back",
+      "voice_blocks": [
+        {
+          "block_id": "v3-01",
+          "start_sec": 0.2,
+          "end_sec": 7.8,
+          "intent": "Orient the viewer across the workspace before zooming into the primary control."
+        },
+        {
+          "block_id": "v3-02",
+          "start_sec": 8.1,
+          "end_sec": 16.5,
+          "intent": "Walk step-by-step through the core interaction while Smart Zoom locks onto the active panel."
+        },
+        {
+          "block_id": "v3-03",
+          "start_sec": 16.8,
+          "end_sec": 23.4,
+          "intent": "Pull back to reveal the updated workspace state."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s3-screen-recording",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["local-studio-library"],
+          "media_kind": "60fps-redacted-screen-capture",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s3-screen-recording",
+          "move_preset": "proof-punch-in",
+          "follow_with_hold_sec": 4.0,
+          "clip_keyframe": {
+            "target_x": 0.34,
+            "target_y": 0.36,
+            "scale": 1.65,
+            "ease_in_ms": 420,
+            "ease_out_ms": 480
+          }
+        },
+        {
+          "slot_id": "s3-screen-recording",
+          "move_preset": "context-pull-back",
+          "follow_with_hold_sec": 2.5,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.5,
+            "scale": 1.0,
+            "ease_in_ms": 480,
+            "ease_out_ms": 520
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 8.0,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "soft-ui-click-on-zoom-arrival"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-04",
+      "tab_label": "Scene 4",
+      "title": "Proof and Real Metrics",
+      "duration_sec": 10.0,
+      "shot_progression": "detail/proof -> comprehension-hold",
+      "voice_blocks": [
+        {
+          "block_id": "v4-01",
+          "start_sec": 0.25,
+          "end_sec": 9.3,
+          "intent": "Present verified latency, throughput, or time-saved proof without exaggerated hype."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s4-metric-card",
+          "track": "V1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["remotion-21st"],
+          "media_kind": "numbers-and-data-proof-scene",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s4-metric-card",
+          "move_preset": "slow-push-in",
+          "follow_with_hold_sec": 3.5,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.5,
+            "scale": 1.06,
+            "ease_in_ms": 500,
+            "ease_out_ms": 600
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 0.3,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "crisp-metric-lock-tick"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-05",
+      "tab_label": "Scene 5",
+      "title": "Clean CTA End Card",
+      "duration_sec": 6.0,
+      "shot_progression": "payoff",
+      "voice_blocks": [
+        {
+          "block_id": "v5-01",
+          "start_sec": 0.2,
+          "end_sec": 4.8,
+          "intent": "Give one clear next action, URL, or install command."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s5-cta-card",
+          "track": "V1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["remotion-21st"],
+          "media_kind": "brand-cta-end-card",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s5-cta-card",
+          "move_preset": "comprehension-hold",
+          "follow_with_hold_sec": 4.0,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.5,
+            "scale": 1.0,
+            "ease_in_ms": 350,
+            "ease_out_ms": 350
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 4.9,
+          "lane": "MUSIC",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "clean-outro-button"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    }
+  ],
+  "qc_gates": {
+    "wcag_contrast_min": 4.5,
+    "caption_max_lines": 2,
+    "caption_max_chars_per_line": 42,
+    "max_consecutive_aggressive_moves": 2,
+    "require_comprehension_hold": true,
+    "full_decode_required": true,
+    "pii_redaction_required": true,
+    "require_studio_look_at_shot_per_scene": true,
+    "require_lens_blind_verdict": "ship",
+    "sous_chef_defaults": {
+      "smart_zoom_schema": "ClipKeyframe-only",
+      "review_before_commit_tool": "studio_timeline_suggest",
+      "atomic_undo_step_per_batch": true,
+      "draw_on_frame_artifact_pattern": "work/inspect/annotated-<ms>.png"
+    }
+  },
+  "sources": [
+    "src-01",
+    "src-02",
+    "src-03",
+    "src-05",
+    "src-08",
+    "src-19",
+    "src-21"
+  ]
+}

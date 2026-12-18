@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.agricidaniel/clipnic",
+  "title": "Clipnic MCP 2.0 Server",
+  "description": "Stateless MCP 2.0 (2026-07-28) server for Clipnic with Partition A studio skills, durable SEP-2663 tasks, Two-Partition Brainstein RAG, multi-track timeline CAS editing, and SEP-2567 signed MRTR approvals.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/AgriciDaniel/clipnic",
+    "source": "github"
+  },
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "protocolVersion": "2026-07-28",
+      "extensions": [
+        "io.modelcontextprotocol/skills",
+        "io.modelcontextprotocol/tasks"
+      ],
+      "distributionStatus": "local-checkout-only",
+      "stdioCommand": "clipnic-mcp --transport stdio",
+      "cliStdioCommand": "clipnic mcp --transport stdio",
+      "httpLoopbackCommand": "clipnic-mcp --transport http --host 127.0.0.1 --port 8765",
+      "strictV2Flag": "--strict-v2"
+    }
+  }
+}

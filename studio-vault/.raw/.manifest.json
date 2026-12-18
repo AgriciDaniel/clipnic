@@ -1,0 +1,597 @@
+{
+  "version": 1,
+  "retrieved": "2026-12-14",
+  "sources": [
+    {
+      "id": "src-01",
+      "path": ".raw/sources/src-01.md",
+      "url": "https://www.remotion.dev/docs/the-fundamentals",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "b15de7d5b2d27c04e5ec6e347ca4774079a47eaf404d54b47fd7ab4158ba9928",
+      "bytes": 385
+    },
+    {
+      "id": "src-02",
+      "path": ".raw/sources/src-02.md",
+      "url": "https://www.remotion.dev/docs/ai/skills",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "1aad464d6304460376ebac3ceb7f7ac35a45e24da11f5faf3ff62dd08edfd3c6",
+      "bytes": 322
+    },
+    {
+      "id": "src-03",
+      "path": ".raw/sources/src-03.md",
+      "url": "https://www.remotion.dev/license",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "b01e41ae256b129f4eef2ed75288e18ea284f57760d6b1afaee4c49262dd383f",
+      "bytes": 314
+    },
+    {
+      "id": "src-04",
+      "path": ".raw/sources/src-04.md",
+      "url": "https://github.com/dmtrKovalenko/fframes",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "14979cb0f68841c06371373035096538a405bb6113ffb0de51c593a4aa33f833",
+      "bytes": 480
+    },
+    {
+      "id": "src-05",
+      "path": ".raw/sources/src-05.md",
+      "url": "https://21st.dev/community/video",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "f04c6907a92de77605331fd90700e4c87b9fe5ac5eb5946c7dbda758cdb48b54",
+      "bytes": 507
+    },
+    {
+      "id": "src-06",
+      "path": ".raw/sources/src-06.md",
+      "url": "https://ffmpeg.org/ffmpeg-filters.html",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "70623555302f3a9bb3b7fb6f5ec96fc4fc21d73906407502f98ab9305ab532a8",
+      "bytes": 324
+    },
+    {
+      "id": "src-07",
+      "path": ".raw/sources/src-07.md",
+      "url": "https://tech.ebu.ch/publications/r128",
+      "retrieved": "2026-12-14",
+      "source_type": "standards",
+      "immutable": true,
+      "sha256": "006f2c8e42def936c5e5d2fcd1cc6f853c8e13a330eed5557c05017ef79b8189",
+      "bytes": 324
+    },
+    {
+      "id": "src-08",
+      "path": ".raw/sources/src-08.md",
+      "url": "https://www.w3.org/TR/WCAG22/",
+      "retrieved": "2026-12-14",
+      "source_type": "standards",
+      "immutable": true,
+      "sha256": "b0b1578dab911396ce01414b4e17f393030d08fdcafe106619913b7cddd8da4b",
+      "bytes": 307
+    },
+    {
+      "id": "src-09",
+      "path": ".raw/sources/src-09.md",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "15bded632af3994d852e6e93600cf18fa72d9c6e656d3bacab2b2e9502957419",
+      "bytes": 398
+    },
+    {
+      "id": "src-10",
+      "path": ".raw/sources/src-10.md",
+      "url": "https://aistudio.google.com/docs/long-context.md",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "6cb421f9a89cb0b817f2f6bc369993e5de998a5dc72482a3f93cdb552f708f5a",
+      "bytes": 353
+    },
+    {
+      "id": "src-11",
+      "path": ".raw/sources/src-11.md",
+      "url": "https://developers.openai.com/api/docs/guides/prompt-engineering.md",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "8bc5ae840d0cf2dc310131ba49e0e8dbedb6551f673dd53c6522513ebfd70624",
+      "bytes": 331
+    },
+    {
+      "id": "src-12",
+      "path": ".raw/sources/src-12.md",
+      "url": "https://modelcontextprotocol.io/specification",
+      "retrieved": "2026-12-14",
+      "source_type": "standards",
+      "immutable": true,
+      "sha256": "7d69c586ee356083b2d7bef52ef9f7517419c126db0d5868b63df173d4deaf29",
+      "bytes": 326
+    },
+    {
+      "id": "src-13",
+      "path": ".raw/sources/src-13.md",
+      "url": "https://github.com/AI-Marketing-Hub/design-brain",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "f372670f52b26237c701bf110f06b6e4c8333d7274c90a204e8f255272e54aa2",
+      "bytes": 1092
+    },
+    {
+      "id": "src-14",
+      "path": ".raw/sources/src-14.md",
+      "url": "https://labs.google/fx/tools/flow",
+      "retrieved": "2026-12-14",
+      "source_type": "practitioner",
+      "immutable": true,
+      "sha256": "4c6c4e68c89ab05dec3bcadb63a89b2069e1b49dd68100e65dda20945bbded34",
+      "bytes": 886
+    },
+    {
+      "id": "src-15",
+      "path": ".raw/sources/src-15.md",
+      "url": "https://github.com/JuneYaooo/rea-video",
+      "retrieved": "2026-12-14",
+      "source_type": "practitioner",
+      "immutable": true,
+      "sha256": "e4a039bfb46f92d268d047b49320ec2eeb35dd5b2a949058500a76d0a0ea685f",
+      "bytes": 1289
+    },
+    {
+      "id": "src-16",
+      "path": ".raw/sources/src-16.md",
+      "url": "https://github.com/NiazMorshed2007/reanimate",
+      "retrieved": "2026-12-14",
+      "source_type": "practitioner",
+      "immutable": true,
+      "sha256": "2694b800556fbb91a645ed3470c2280b3c957d14694156c3e6bf0b412b9d6260",
+      "bytes": 1156
+    },
+    {
+      "id": "src-17",
+      "path": ".raw/sources/src-17.md",
+      "url": "https://github.com/reanimate/reanimate",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "87dc46f1e91f1da391d9eb81d004b35eb14f1d441076696cd7c1ce4585bbf99f",
+      "bytes": 1183
+    },
+    {
+      "id": "src-18",
+      "path": ".raw/sources/src-18.md",
+      "url": "https://github.com/alchaincyf/huashu-art-motion",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "f863d62a04fa0a4d343ef632f2153321500af497299f37759e6c3796ad54b3ae",
+      "bytes": 2201
+    },
+    {
+      "id": "src-19",
+      "path": ".raw/sources/src-19.md",
+      "url": "https://dinoctor.com/",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "a937b5bd3edd1ca6b5c6e1544de1ea74f19bff3697cdf6eaf0ced5124ea3b209",
+      "bytes": 1230
+    },
+    {
+      "id": "src-20",
+      "path": ".raw/sources/src-20.md",
+      "url": "https://github.com/OpenMontageInc/OpenMontage",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "0a6c74f04452f7684d074264157dbc97b80e3b1699764c661cf9bd268e0a3824",
+      "bytes": 1259
+    },
+    {
+      "id": "src-21",
+      "path": ".raw/sources/src-21.md",
+      "url": "https://github.com/tonbistudio/sous-chef",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "5fb131dc82538efdb1d0b398f847520dd0067d8ad781ef928f49bd491f0a8d86",
+      "bytes": 1183
+    },
+    {
+      "id": "src-22",
+      "path": ".raw/sources/src-22.md",
+      "url": "https://github.com/Leonxlnx/earshot",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "77373fe172284d43b3f9a151d192352db9aafbdb3b19b093b3abd05a8b8dbb17",
+      "bytes": 1689
+    },
+    {
+      "id": "src-23",
+      "path": ".raw/sources/src-23.md",
+      "url": "https://github.com/iwe-org/iwe",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "b610d9a972628265eaad3868384d428c523bca11898ce554c160922f9567908c",
+      "bytes": 1017
+    },
+    {
+      "id": "src-24",
+      "path": ".raw/sources/src-24.md",
+      "url": "https://github.com/zed-industries/awesome-gpui",
+      "retrieved": "2026-12-14",
+      "source_type": "practitioner",
+      "immutable": true,
+      "sha256": "fa95036072aad89a41932bc3f18b4f20c2b9723928db211155451fd0f43468b0",
+      "bytes": 1120
+    },
+    {
+      "id": "src-25",
+      "path": ".raw/sources/src-25.md",
+      "url": "https://github.com/SubtitleEdit/subtitleedit",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "a88d55cfdbf4fbcbc1c12635a9bf9b34715228dfd8782d27107f21c85173e192",
+      "bytes": 1348
+    },
+    {
+      "id": "src-26",
+      "path": ".raw/sources/src-26.md",
+      "url": "https://github.com/AgriciDaniel/youtubepro",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "e7ab15069089e5c88bafee34760e5778f27d5688b01864420f363d46aa8c16ce",
+      "bytes": 1361
+    },
+    {
+      "id": "src-27",
+      "path": ".raw/sources/src-27.md",
+      "url": "https://github.com/NandhaKishorM/laya",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "b66a1de5d1a192749fadbe7a5e6e6d65056c59b96c09ca5a2e2cb4f49177b107",
+      "bytes": 1386
+    },
+    {
+      "id": "src-28",
+      "path": ".raw/sources/src-28.md",
+      "url": "https://github.com/alchaincyf/huashu-motion",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "dfe6daabb6efce88207c493b8181946ad43c1f8f24b665d443b43525c32b4053",
+      "bytes": 2428
+    },
+    {
+      "id": "src-29",
+      "path": ".raw/sources/src-29.md",
+      "url": "https://github.com/alchaincyf/nuwa-skill",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "7df27586cd22c2ff2dcc187c952abf3a6966627e3b64f235159d4efec2bc7cff",
+      "bytes": 2098
+    },
+    {
+      "id": "src-30",
+      "path": ".raw/sources/src-30.md",
+      "url": "https://github.com/alchaincyf/huashu-design",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "c532b66bce9368d5523bdd11743d28348e4254273d6e26c285988784177abb58",
+      "bytes": 3105
+    },
+    {
+      "id": "src-31",
+      "path": ".raw/sources/src-31.md",
+      "url": "https://github.com/alchaincyf/darwin-skill",
+      "retrieved": "2026-12-14",
+      "source_type": "official",
+      "immutable": true,
+      "sha256": "dd781f3b28d8782b003569c6927ffdf97358069e4d893c6fcbc5212062585d3f",
+      "bytes": 2484
+    }
+  ],
+  "files": [
+    {
+      "id": "src-01",
+      "path": ".raw/sources/src-01.md",
+      "url": "https://www.remotion.dev/docs/the-fundamentals",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "b15de7d5b2d27c04e5ec6e347ca4774079a47eaf404d54b47fd7ab4158ba9928",
+      "bytes": 385
+    },
+    {
+      "id": "src-02",
+      "path": ".raw/sources/src-02.md",
+      "url": "https://www.remotion.dev/docs/ai/skills",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "1aad464d6304460376ebac3ceb7f7ac35a45e24da11f5faf3ff62dd08edfd3c6",
+      "bytes": 322
+    },
+    {
+      "id": "src-03",
+      "path": ".raw/sources/src-03.md",
+      "url": "https://www.remotion.dev/license",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "b01e41ae256b129f4eef2ed75288e18ea284f57760d6b1afaee4c49262dd383f",
+      "bytes": 314
+    },
+    {
+      "id": "src-04",
+      "path": ".raw/sources/src-04.md",
+      "url": "https://github.com/dmtrKovalenko/fframes",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "14979cb0f68841c06371373035096538a405bb6113ffb0de51c593a4aa33f833",
+      "bytes": 480
+    },
+    {
+      "id": "src-05",
+      "path": ".raw/sources/src-05.md",
+      "url": "https://21st.dev/community/video",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "f04c6907a92de77605331fd90700e4c87b9fe5ac5eb5946c7dbda758cdb48b54",
+      "bytes": 507
+    },
+    {
+      "id": "src-06",
+      "path": ".raw/sources/src-06.md",
+      "url": "https://ffmpeg.org/ffmpeg-filters.html",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "70623555302f3a9bb3b7fb6f5ec96fc4fc21d73906407502f98ab9305ab532a8",
+      "bytes": 324
+    },
+    {
+      "id": "src-07",
+      "path": ".raw/sources/src-07.md",
+      "url": "https://tech.ebu.ch/publications/r128",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "006f2c8e42def936c5e5d2fcd1cc6f853c8e13a330eed5557c05017ef79b8189",
+      "bytes": 324
+    },
+    {
+      "id": "src-08",
+      "path": ".raw/sources/src-08.md",
+      "url": "https://www.w3.org/TR/WCAG22/",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "b0b1578dab911396ce01414b4e17f393030d08fdcafe106619913b7cddd8da4b",
+      "bytes": 307
+    },
+    {
+      "id": "src-09",
+      "path": ".raw/sources/src-09.md",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "15bded632af3994d852e6e93600cf18fa72d9c6e656d3bacab2b2e9502957419",
+      "bytes": 398
+    },
+    {
+      "id": "src-10",
+      "path": ".raw/sources/src-10.md",
+      "url": "https://aistudio.google.com/docs/long-context.md",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "6cb421f9a89cb0b817f2f6bc369993e5de998a5dc72482a3f93cdb552f708f5a",
+      "bytes": 353
+    },
+    {
+      "id": "src-11",
+      "path": ".raw/sources/src-11.md",
+      "url": "https://developers.openai.com/api/docs/guides/prompt-engineering.md",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "8bc5ae840d0cf2dc310131ba49e0e8dbedb6551f673dd53c6522513ebfd70624",
+      "bytes": 331
+    },
+    {
+      "id": "src-12",
+      "path": ".raw/sources/src-12.md",
+      "url": "https://modelcontextprotocol.io/specification",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "7d69c586ee356083b2d7bef52ef9f7517419c126db0d5868b63df173d4deaf29",
+      "bytes": 326
+    },
+    {
+      "id": "src-13",
+      "path": ".raw/sources/src-13.md",
+      "url": "https://github.com/AI-Marketing-Hub/design-brain",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "f372670f52b26237c701bf110f06b6e4c8333d7274c90a204e8f255272e54aa2",
+      "bytes": 1092
+    },
+    {
+      "id": "src-14",
+      "path": ".raw/sources/src-14.md",
+      "url": "https://labs.google/fx/tools/flow",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "4c6c4e68c89ab05dec3bcadb63a89b2069e1b49dd68100e65dda20945bbded34",
+      "bytes": 886
+    },
+    {
+      "id": "src-15",
+      "path": ".raw/sources/src-15.md",
+      "url": "https://github.com/JuneYaooo/rea-video",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "e4a039bfb46f92d268d047b49320ec2eeb35dd5b2a949058500a76d0a0ea685f",
+      "bytes": 1289
+    },
+    {
+      "id": "src-16",
+      "path": ".raw/sources/src-16.md",
+      "url": "https://github.com/NiazMorshed2007/reanimate",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "2694b800556fbb91a645ed3470c2280b3c957d14694156c3e6bf0b412b9d6260",
+      "bytes": 1156
+    },
+    {
+      "id": "src-17",
+      "path": ".raw/sources/src-17.md",
+      "url": "https://github.com/reanimate/reanimate",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "87dc46f1e91f1da391d9eb81d004b35eb14f1d441076696cd7c1ce4585bbf99f",
+      "bytes": 1183
+    },
+    {
+      "id": "src-18",
+      "path": ".raw/sources/src-18.md",
+      "url": "https://github.com/alchaincyf/huashu-art-motion",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "f863d62a04fa0a4d343ef632f2153321500af497299f37759e6c3796ad54b3ae",
+      "bytes": 2201
+    },
+    {
+      "id": "src-19",
+      "path": ".raw/sources/src-19.md",
+      "url": "https://dinoctor.com/",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "a937b5bd3edd1ca6b5c6e1544de1ea74f19bff3697cdf6eaf0ced5124ea3b209",
+      "bytes": 1230
+    },
+    {
+      "id": "src-20",
+      "path": ".raw/sources/src-20.md",
+      "url": "https://github.com/OpenMontageInc/OpenMontage",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "0a6c74f04452f7684d074264157dbc97b80e3b1699764c661cf9bd268e0a3824",
+      "bytes": 1259
+    },
+    {
+      "id": "src-21",
+      "path": ".raw/sources/src-21.md",
+      "url": "https://github.com/tonbistudio/sous-chef",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "5fb131dc82538efdb1d0b398f847520dd0067d8ad781ef928f49bd491f0a8d86",
+      "bytes": 1183
+    },
+    {
+      "id": "src-22",
+      "path": ".raw/sources/src-22.md",
+      "url": "https://github.com/Leonxlnx/earshot",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "77373fe172284d43b3f9a151d192352db9aafbdb3b19b093b3abd05a8b8dbb17",
+      "bytes": 1689
+    },
+    {
+      "id": "src-23",
+      "path": ".raw/sources/src-23.md",
+      "url": "https://github.com/iwe-org/iwe",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "b610d9a972628265eaad3868384d428c523bca11898ce554c160922f9567908c",
+      "bytes": 1017
+    },
+    {
+      "id": "src-24",
+      "path": ".raw/sources/src-24.md",
+      "url": "https://github.com/zed-industries/awesome-gpui",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "fa95036072aad89a41932bc3f18b4f20c2b9723928db211155451fd0f43468b0",
+      "bytes": 1120
+    },
+    {
+      "id": "src-25",
+      "path": ".raw/sources/src-25.md",
+      "url": "https://github.com/SubtitleEdit/subtitleedit",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "a88d55cfdbf4fbcbc1c12635a9bf9b34715228dfd8782d27107f21c85173e192",
+      "bytes": 1348
+    },
+    {
+      "id": "src-26",
+      "path": ".raw/sources/src-26.md",
+      "url": "https://github.com/AgriciDaniel/youtubepro",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "e7ab15069089e5c88bafee34760e5778f27d5688b01864420f363d46aa8c16ce",
+      "bytes": 1361
+    },
+    {
+      "id": "src-27",
+      "path": ".raw/sources/src-27.md",
+      "url": "https://github.com/NandhaKishorM/laya",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "b66a1de5d1a192749fadbe7a5e6e6d65056c59b96c09ca5a2e2cb4f49177b107",
+      "bytes": 1386
+    },
+    {
+      "id": "src-28",
+      "path": ".raw/sources/src-28.md",
+      "url": "https://github.com/alchaincyf/huashu-motion",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "dfe6daabb6efce88207c493b8181946ad43c1f8f24b665d443b43525c32b4053",
+      "bytes": 2428
+    },
+    {
+      "id": "src-29",
+      "path": ".raw/sources/src-29.md",
+      "url": "https://github.com/alchaincyf/nuwa-skill",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "7df27586cd22c2ff2dcc187c952abf3a6966627e3b64f235159d4efec2bc7cff",
+      "bytes": 2098
+    },
+    {
+      "id": "src-30",
+      "path": ".raw/sources/src-30.md",
+      "url": "https://github.com/alchaincyf/huashu-design",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "c532b66bce9368d5523bdd11743d28348e4254273d6e26c285988784177abb58",
+      "bytes": 3105
+    },
+    {
+      "id": "src-31",
+      "path": ".raw/sources/src-31.md",
+      "url": "https://github.com/alchaincyf/darwin-skill",
+      "retrieved": "2026-12-14",
+      "immutable": true,
+      "sha256": "dd781f3b28d8782b003569c6927ffdf97358069e4d893c6fcbc5212062585d3f",
+      "bytes": 2484
+    }
+  ]
+}

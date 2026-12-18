@@ -1,0 +1,22 @@
+---
+type: "meta"
+title: "Studio Hot Cache"
+created: "2026-12-14"
+updated: "2026-12-15"
+status: "active"
+tags: ["meta", "hot"]
+---
+
+# Studio Hot Cache
+
+- **Studio release:** Clipnic (three main screens: **New video**, **Studio**, and **Settings**, with all other tools reached through `Ctrl+K`).
+- **All-in-One Shot-by-Shot Hybrid Director (`WF-30`, `/hybrid-directors-cut`):** Direct multi-beat launch films and showcases shot-by-shot across Huashu Best One (`huashu-motion` kinetic/V2 alpha, `huashu-art-motion` mixed-media cutaways, `huashu-design` data), `Remotion v4` + `21st.dev` Real UI, `FFrames`, `Talking-Head`, `Earshot` SFX, and `$0`-first Cinema Optics (`CameraOpticsSpec`, 11 mechanical camera moves) on one `vh-edl` timeline. Enforces Design Brain Real Carrier & Zero-Ornament Gate via `clipnic director validate` before rendering ([[wiki/craft/hybrid-directors-cut-and-optics|Hybrid Director & Optics]]).
+- **AI Team:** 23 specialists (`Nova`..`Onyx` + `Forge` Code-Video Engineer + `Lens` Blind Visual Design Critic) with `AGENT.md`, `SOUL.md`, and portraits (`44` skills, `28` workflows, `41` wiki notes, `99` Partition A items).
+- **Main Creation Suite (Huashu Best One):** Locally hardened English-upgraded suite synced under `~/.local/share/clipnic/engines/` on unified Python venv `~/.local/share/clipnic/venvs/huashu-suite/` and shared Node tree `~/.local/share/clipnic/node/huashu-node-modules/`:
+  - `huashu-motion` (`v0.6.1` `eae3d7ff`, `src-28`): 30s-60s commercial launch films (paused GSAP 3.14.2 + `three.js` r186, Draw-on-Frame + `studio_look_at_shot`, 11 `music-v1` tracks with Content-ID ban, exclude bean Huashu likeness).
+  - `huashu-art-motion` (`v1.3.2` `ca7faa69`, `src-18`): painterly Canvas films, Dual-Track Playwright `renderFrame(t)` + 53 art styles (36 implemented + 17 prototypes) + 8 Canvas explainer grammars (+ `y6_presenter_explainer` Open-Field ref) + anti-slideshow gates inside `bwrap`/`podman --network=none`.
+  - `huashu-design` (`v3.5.0` `43dc9018`, `src-30`): HTML-native prototypes, UI mockups, editable PPTX/PDF decks (`export_deck_pptx.mjs`, `pptx_from_rendered.py`, `export_deck_pdf.mjs`), infographics, App Store shots, 100 style specimens, 7 Narrow Bridges, `design_lint.py` floors, SSRF/origin guardrails, exclude PolyForm Shield XHS stickers.
+  - `nuwa-skill` (`v2.0.2` `f6bd92f9`, `src-29`) & `darwin-skill` (`v3.0.3` `92669bde`, `src-31`): 6-dimensional director skill distillation plus E0-E3 behavioral skill evolution (`darwin.py check|pair|tally`, 5 approval gates, Immutable Zone, blind holdouts).
+- **Core Video, Audio, and Decision Lanes:** Talking-Head (`vh-polish` 2026-12-10 EQ G + `-14.0 LUFS` + Maxine NIMs one at a time), Rust `FFrames` (`svgr!` + Skia Vulkan / tiny-skia CPU), `Remotion v4` + `21st.dev/community/video` + `SaasMotionSystem`, `Sous Chef` screen-recording rough cuts, `rea-video` + `reanimate` SSIM diff loop, `Earshot` (`Leonxlnx/earshot@7a7f7c5c`, `src-22`, CPU procedural SFX + local CLAP/AST critic, never PyPI), `Laya` (`NandhaKishorM/laya@a3f64e75`, `src-27`, CPU-only calibrated System-1 decisions, zero standing authority), Tier 0 zero-key open archives (`src-20`), `YouTube Pro` (`src-26`), and approved Google Flow / Veo (`src-14`).
+- **Design Craft:** Lean Design Brain surface in `Design Craft/` (`src-13`): `INDEX.md`, `SLOP-BANLIST.md`, `PROMPTING.md`, 38 Design Mind dossiers (`D1`..`D9`), `critic_pack.py`, and `verify_ui.py`.
+- **Fast routes:** [[wiki/index|Master Index]] | [[wiki/overview|Overview]] | [[wiki/CONVENTIONS|Conventions]] | [[wiki/craft/hybrid-directors-cut-and-optics|Hybrid Director & Optics]] | [[wiki/governance/video-repo-catalog|Video Repo Catalog]] | [[wiki/governance/engine-selection-matrix|Engine Matrix]] | [[wiki/huashu-art-motion/huashu-launch-films|Huashu Launch Films]] | [[wiki/huashu-art-motion/huashu-overview|Huashu Art Motion]] | [[wiki/huashu-design/huashu-design-overview|Huashu Design]] | [[wiki/huashu-design/design-lint-and-exporters|Design Lint & Exporters]] | [[wiki/governance/nuwa-cognitive-distillation|Nuwa Distillation]] | [[wiki/governance/darwin-skill-evolution|Darwin Skill Evolution]] | [[wiki/governance/laya-calibrated-decisions|Laya Decisions]] | [[wiki/craft/earshot-agent-sound-design|Earshot SFX]] | [[wiki/craft/visual-directing-and-shot-grammar|Visual Directing]] | [[wiki/craft/anti-slop-video-rules|Anti-Slop Rules]] | [[Design Craft/INDEX.md|Design Craft Index]] | [[wiki/deliverables/Health Scorecard|Health Scorecard]].
