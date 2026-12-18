@@ -1,17 +1,19 @@
 # Clipnic
 
+**The open-source AI video editor you direct in plain words.**
+
 ![Clipnic Studio: the CLIPNIC title shot in the preview, a filmstrip, sound and effects timeline, and an agent team reporting its work in the chat](docs/assets/clipnic-cover.png)
 
 https://github.com/user-attachments/assets/dc4ddc2b-b49f-406b-a442-5d261a110f09
 
-An AI video editor you direct in plain words. Tell an AI team of agents what video you want, edit video by transcript, add captions, run Final Check and export with FFmpeg, or connect Claude Code and Codex over MCP.
+Clipnic is a free, open-source AI video editor and desktop app. Tell a team of AI agents what video you want, and they plan the shots, edit by transcript, remove silences and retakes, add captions and master the audio. Then you fine-tune every cut on a real timeline. Your projects stay on your machine, and Claude Code, Codex or any MCP client can drive the studio through the built-in MCP server.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
 ![Platforms: Linux, macOS, Windows](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS*%20%7C%20Windows*-376e54)
 ![Built with Rust 1.99.1](https://img.shields.io/badge/Rust-1.99.1-b7410e)
+[![Latest release](https://img.shields.io/github/v/release/AgriciDaniel/clipnic)](https://github.com/AgriciDaniel/clipnic/releases)
+[![GitHub stars](https://img.shields.io/github/stars/AgriciDaniel/clipnic?style=flat)](https://github.com/AgriciDaniel/clipnic/stargazers)
 [![MCP 2.0 server included](https://img.shields.io/badge/MCP_2.0-Claude_Code_%26_Codex-6554a4)](#connect-claude-code-or-codex-via-mcp)
-
-<!-- DEMO VIDEO: Daniel adds the finished demo here -->
 
 Open the app, say what you want to make, and your AI team gets to work. Specialists draft the shot plan, cut silences and retakes from the transcript, master your audio, sync captions, flag rough spots in Final Check and hand you an export-ready cut on a native Rust timeline.
 
@@ -19,7 +21,14 @@ Open the app, say what you want to make, and your AI team gets to work. Speciali
 
 - **Direct in plain words, refine by hand.** Ask the team to assemble a cut, then tweak any edit yourself without touching the original footage.
 - **Edit video by transcript.** Click a word to jump there, delete a retake or trim a long pause while keeping natural breath around the join.
-- **Your project files live on your machine.** Projects, timelines, skills and workflows live in a plain folder vault (`studio-vault/`), with crash recovery built in.
+- **An AI team, not a single chatbot.** 23 AI specialists (producer, story editor, audio engineer, captions, colourist and more) hand work to each other in one thread, and up to three work in parallel.
+- **Auto captions and clean audio.** Word-level captions, silence and retake removal, and loudness mastering to -14 LUFS for YouTube.
+- **Local-first and private.** Projects, timelines, skills and workflows live in a plain folder vault (`studio-vault/`) on your machine, with crash recovery built in. Transcription can run fully offline.
+- **Works with your AI agents.** Use the built-in agent dashboard with Claude, Codex or Gemini, or connect any MCP 2.0 client to `clipnic-mcp`.
+
+## Who it's for
+
+YouTubers, course creators, podcasters, marketers and developers who record talking-head videos, product demos, tutorials or shorts and want an AI video editing workflow they own, instead of a closed cloud editor.
 
 ## Inside the studio
 
@@ -101,6 +110,12 @@ For Claude Code, merge the following entry into your project's `.mcp.json`, repl
 ```
 
 ## FAQ
+
+**Is Clipnic free and open source?**
+Yes. Clipnic is licensed under Apache 2.0. You can use it, change it and build on it, including commercially.
+
+**How is Clipnic different from Descript or CapCut?**
+Descript and CapCut are hosted, closed-source editors. Clipnic is an open-source, local-first desktop app where AI agents do the editing work and you keep full control of the timeline, your files and which AI provider you use.
 
 **Do I need an AI model to edit videos?**
 No. You can import footage, scrub the timeline, annotate frames, cut from existing word timings and export locally with FFmpeg without calling any AI provider.
