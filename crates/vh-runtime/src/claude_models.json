@@ -1,0 +1,296 @@
+[
+  {
+    "id": "claude-opus-5-5",
+    "name": "Opus 5.5",
+    "description": "For complex work and everyday tasks",
+    "section": "main",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-fable-5-2",
+    "name": "Fable 5.2",
+    "description": "For your toughest challenges",
+    "section": "main",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-sonnet-5-5",
+    "name": "Sonnet 5.5",
+    "description": "Most efficient for simpler tasks",
+    "section": "main",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-haiku-5-5",
+    "name": "Haiku 5.5",
+    "description": "Fastest for quick answers",
+    "section": "main",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-fable-5-1",
+    "name": "Fable 5.1",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-haiku-4-5-20251001",
+    "name": "Haiku 4.5",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": []
+    }
+  },
+  {
+    "id": "claude-sonnet-5",
+    "name": "Sonnet 5",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-opus-5",
+    "name": "Opus 5",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-fable-5",
+    "name": "Fable 5",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-opus-4-8",
+    "name": "Opus 4.8",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-opus-4-7",
+    "name": "Opus 4.7",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "xhigh"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-opus-4-6",
+    "name": "Opus 4.6",
+    "section": "overflow",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  },
+  {
+    "id": "claude-sonnet-4-6",
+    "name": "Sonnet 4.6",
+    "section": "deprecated",
+    "thinking": {
+      "effort_options": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "max"
+        }
+      ]
+    }
+  }
+]

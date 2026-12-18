@@ -1,0 +1,12 @@
+# Source src-31: alchaincyf/darwin-skill Autonomous Behavioral Skill Evolution Loop
+
+- **Origin:** `https://github.com/alchaincyf/darwin-skill` (official MIT-licensed skill auditing, blind benchmarking, and behavioral evolution framework; version `v3.0.3`, pinned commit `92669bde044441ad025b7ea223ae5523b84642b9`, locally hardened English-upgraded Huashu Best One runtime sync at `~/.local/share/video-hub-pro/engines/darwin-skill`)
+- **Source type:** `official`
+- **Retrieved:** `2026-12-14`
+- **Refresh due:** `2027-01-13`
+- **Confidence:** `evidence-based`
+- **Immutable local capture:** Adopted as the deterministic skill auditing and behavioral evolution meta-skill lane in Video Hub Pro (`wiki/governance/darwin-skill-evolution.md`, `wiki/governance/engine-selection-matrix.md`, and `wiki/governance/video-repo-catalog.md`), sharing the unified Python venv `~/.local/share/video-hub-pro/venvs/huashu-suite/` and shared Node dependencies `~/.local/share/video-hub-pro/node/huashu-node-modules/`.
+- **Key claims:**
+  - `alchaincyf/darwin-skill` (`v3.0.3`, MIT, pinned commit `92669bde044441ad025b7ea223ae5523b84642b9`) implements an autoresearch ratchet (`evaluate -> hypothesize -> run on real tasks -> blind-judge outputs -> confirm with human -> keep or revert -> report`) backed by Python stdlib-only CLI `scripts/darwin.py` (`check`, `pair`, `tally`) and visual result-card capture `scripts/screenshot.mjs` (offline 2x HiDPI `.card` PNG capture resolving `playwright`/`playwright-core` via shared `NODE_PATH`).
+  - **E0 to E3 Evidence Ladder and 5 Approval Gates:** Tags every claim with verified evidence (`E0` zero-token static audit via `darwin.py check`, `E1` doc review triage only, `E2` isolated behavioral execution with strictly blinded tool-stripped judges required for `keep`/`revert`, `E3` user-approved live verification) and halts at 5 explicit approval gates (Rollback Setup, Test Suite Sign-off, Baseline Sign-off, Exploratory Rewrite, Final Sign-off).
+  - **Immutable Zone and blind holdout hygiene:** Protects user voice/brand standards and safety/security invariants in an explicit Phase 0 Immutable Zone so brevity tie-breaking can never strip guardrails; wraps target skills and candidate outputs in `<untrusted_artifact>` delimiters; enforces physical workspace isolation outside all skills directories, zero `dev`/`holdout` leakage, reversible `git revert HEAD` rollbacks (never `git reset --hard`), and `fact_claim` static overrides over judge votes.

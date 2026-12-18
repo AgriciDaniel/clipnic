@@ -1,0 +1,21 @@
+[package]
+name = "vh-polish"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+ulid.workspace = true
+vh-core.workspace = true
+vh-media.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

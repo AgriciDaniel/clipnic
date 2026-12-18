@@ -1,0 +1,25 @@
+[package]
+name = "vh-codefilm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ulid.workspace = true
+vh-core.workspace = true
+vh-edl.workspace = true
+vh-media.workspace = true
+vh-timeline.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

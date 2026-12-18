@@ -1,0 +1,359 @@
+{
+  "schema_version": "1.0.0",
+  "id": "vertical-short-hook",
+  "title": "Vertical 9:16 Short Hook and Fast Visual Resets",
+  "description": "9:16 1080x1920 30fps short-form template engineered for an immediate 0-2s visual and verbal hook, disciplined 2-3s visual resets, WCAG 2.2 AA kinetic captions inside mobile safe zones, anti-slideshow gate thresholds, and a punchy payoff.",
+  "aspect_ratio": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "recommended_engine": "hybrid",
+  "style_pack": "Graphite Rose",
+  "audio_targets": {
+    "integrated_lufs": -14.0,
+    "tolerance_lufs": 0.3,
+    "true_peak_dbtp": -1.5,
+    "music_duck_db": -20.0,
+    "word_edge_pad_leading_ms": 35,
+    "word_edge_pad_trailing_ms": 50,
+    "cut_crossfade_ms": 20,
+    "sync_link_locked": true,
+    "voice_polish_chain": "punchy-short-form-dialogue"
+  },
+  "stage_gates": [
+    {
+      "stage": "hook-and-cadence-lock",
+      "owner": "story-editor",
+      "required_tool": "scene_tabs",
+      "criteria": "Confirm verbal and visual hook lands inside the first 2.0 seconds and every subsequent beat resets visual state every 2-3 seconds."
+    },
+    {
+      "stage": "mobile-safe-zone-and-caption-check",
+      "owner": "captions",
+      "required_tool": "studio_look_at_shot",
+      "criteria": "Inspect 9:16 frames with platform overlay mask to verify kinetic captions clear the top 12% header, bottom 22% description band, right 15% action rail, and face region at >= 4.5:1 contrast."
+    },
+    {
+      "stage": "anti-slideshow-and-motion-check",
+      "owner": "director",
+      "required_tool": "studio_look_at_shot",
+      "criteria": "Verify every scene passes anti-slideshow freshness thresholds without triggering perpetual-motion zoom spam."
+    },
+    {
+      "stage": "blind-critic-review",
+      "owner": "lens",
+      "required_tool": "contact_sheet_review",
+      "criteria": "Pass blind Lens critique at phone scale with CriticVerdict ship."
+    },
+    {
+      "stage": "technical-release-gate",
+      "owner": "scout",
+      "required_tool": "ffmpeg_full_decode_and_ebur128",
+      "criteria": "Pass full-stream decode, -14.0 +/- 0.3 LUFS stereo loudness, and -1.5 dBTP ceiling before HumanAccepted export."
+    }
+  ],
+  "tracks": [
+    {
+      "id": "V1",
+      "kind": "video",
+      "role": "vertical-9x16-speaker-and-broll",
+      "sync_link": "VOICE"
+    },
+    {
+      "id": "V2",
+      "kind": "video",
+      "role": "cutaway-proof-cards-and-split-inserts",
+      "sync_link": "VOICE"
+    },
+    {
+      "id": "G1",
+      "kind": "graphics",
+      "role": "kinetic-wcag-aa-captions-and-hook-banner",
+      "safe_zone": {
+        "top_pct": 12,
+        "bottom_pct": 22,
+        "left_pct": 8,
+        "right_pct": 15
+      }
+    },
+    {
+      "id": "VOICE",
+      "kind": "audio",
+      "role": "tight-short-form-narration",
+      "duck_target": false
+    },
+    {
+      "id": "MUSIC",
+      "kind": "audio",
+      "role": "rhythmic-bed",
+      "duck_under": "VOICE",
+      "duck_db": -20.0
+    },
+    {
+      "id": "SOUNDS",
+      "kind": "audio",
+      "role": "live-tap-hook-and-reset-accents",
+      "duck_under": "VOICE",
+      "duck_db": -12.0
+    }
+  ],
+  "scenes": [
+    {
+      "scene_id": "scene-01",
+      "tab_label": "Scene 1",
+      "title": "0-2s Visual and Verbal Hook",
+      "duration_sec": 2.0,
+      "shot_progression": "tight-hook -> instant-pattern-interrupt",
+      "voice_blocks": [
+        {
+          "block_id": "v1-01",
+          "start_sec": 0.05,
+          "end_sec": 1.95,
+          "intent": "Open cold with zero throat-clearing; deliver the highest-contrast claim or visual mystery immediately."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s1-hook-frame",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["local-studio-library"],
+          "media_kind": "9x16-high-motion-or-direct-hook-clip",
+          "attribution_required": false
+        },
+        {
+          "slot_id": "s1-hook-caption",
+          "track": "G1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["remotion-captions-or-fframes"],
+          "media_kind": "wcag-aa-kinetic-hook-phrase",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s1-hook-frame",
+          "move_preset": "proof-punch-in",
+          "follow_with_hold_sec": 0.8,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.4,
+            "scale": 1.14,
+            "ease_in_ms": 180,
+            "ease_out_ms": 220
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 0.05,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "crisp-hook-impact-hit"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-02",
+      "tab_label": "Scene 2",
+      "title": "Fast Visual Reset 1 (Context Shift)",
+      "duration_sec": 5.5,
+      "shot_progression": "medium -> detail-reset",
+      "voice_blocks": [
+        {
+          "block_id": "v2-01",
+          "start_sec": 0.05,
+          "end_sec": 2.7,
+          "intent": "Deliver the first concrete step before the 3s attention cliff."
+        },
+        {
+          "block_id": "v2-02",
+          "start_sec": 2.75,
+          "end_sec": 5.4,
+          "intent": "Cut cleanly to a fresh visual angle or proof insert for beat two."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s2-cutaway-a",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["local-studio-library", "Mixkit"],
+          "media_kind": "vertical-broll-or-angle-change",
+          "attribution_required": false
+        },
+        {
+          "slot_id": "s2-caption-stream",
+          "track": "G1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["remotion-captions-or-fframes"],
+          "media_kind": "safe-zone-kinetic-captions",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s2-cutaway-a",
+          "move_preset": "comprehension-hold",
+          "follow_with_hold_sec": 2.2,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.45,
+            "scale": 1.0,
+            "ease_in_ms": 200,
+            "ease_out_ms": 200
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 2.7,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "light-whoosh-reset"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-03",
+      "tab_label": "Scene 3",
+      "title": "Proof and Demonstration Reset",
+      "duration_sec": 8.0,
+      "shot_progression": "detail/proof -> readable-hold -> angle-reset",
+      "voice_blocks": [
+        {
+          "block_id": "v3-01",
+          "start_sec": 0.05,
+          "end_sec": 4.0,
+          "intent": "Show undeniable on-screen proof zoomed cleanly for mobile eyes."
+        },
+        {
+          "block_id": "v3-02",
+          "start_sec": 4.05,
+          "end_sec": 7.9,
+          "intent": "Explain the result in plain language while resetting composition."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s3-proof-clip",
+          "track": "V2",
+          "source_tier": "tier-0",
+          "preferred_providers": ["local-studio-library", "Wikimedia Commons"],
+          "media_kind": "cropped-mobile-legible-proof-card",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s3-proof-clip",
+          "move_preset": "proof-punch-in",
+          "follow_with_hold_sec": 2.4,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.46,
+            "scale": 1.22,
+            "ease_in_ms": 260,
+            "ease_out_ms": 300
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 0.1,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "clean-proof-reveal-tap"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-04",
+      "tab_label": "Scene 4",
+      "title": "Punchy Payoff and Seamless End",
+      "duration_sec": 4.5,
+      "shot_progression": "payoff",
+      "voice_blocks": [
+        {
+          "block_id": "v4-01",
+          "start_sec": 0.05,
+          "end_sec": 4.2,
+          "intent": "Land the single memorable takeaway and end cleanly without slow outro drag."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s4-payoff-frame",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["local-studio-library"],
+          "media_kind": "high-energy-payoff-close",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s4-payoff-frame",
+          "move_preset": "context-pull-back",
+          "follow_with_hold_sec": 1.5,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.44,
+            "scale": 1.0,
+            "ease_in_ms": 240,
+            "ease_out_ms": 260
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 4.1,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "tight-ending-stinger"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    }
+  ],
+  "qc_gates": {
+    "wcag_contrast_min": 4.5,
+    "caption_max_lines": 2,
+    "caption_max_chars_per_line": 28,
+    "max_consecutive_aggressive_moves": 2,
+    "require_comprehension_hold": true,
+    "full_decode_required": true,
+    "pii_redaction_required": true,
+    "require_studio_look_at_shot_per_scene": true,
+    "require_lens_blind_verdict": "ship",
+    "anti_slideshow_gate": {
+      "hook_must_land_within_sec": 2.0,
+      "visual_reset_cadence_min_sec": 2.0,
+      "visual_reset_cadence_max_sec": 3.0,
+      "max_static_hold_sec": 3.0,
+      "min_distinct_visual_beats_per_15s": 5,
+      "forbid_static_still_sequence_ratio_above": 0.25,
+      "phone_safe_zone_pct": {
+        "top": 12,
+        "bottom": 22,
+        "left": 8,
+        "right": 15
+      }
+    }
+  },
+  "sources": [
+    "src-04",
+    "src-06",
+    "src-07",
+    "src-08",
+    "src-19",
+    "src-21"
+  ]
+}

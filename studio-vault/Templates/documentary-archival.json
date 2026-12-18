@@ -1,0 +1,357 @@
+{
+  "schema_version": "1.0.0",
+  "id": "documentary-archival",
+  "title": "Documentary Archival Multi-Scene",
+  "description": "16:9 1080p 30fps multi-scene documentary template built around Tier 0 zero-key open archives, separated VOICE/MUSIC/SOUNDS lanes, restrained Ken Burns ClipKeyframe moves, mandatory studio_look_at_shot gates, and full ATTRIBUTIONS.md compliance.",
+  "aspect_ratio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "recommended_engine": "hybrid",
+  "style_pack": "Graphite Coral",
+  "audio_targets": {
+    "integrated_lufs": -14.0,
+    "tolerance_lufs": 0.3,
+    "true_peak_dbtp": -1.5,
+    "music_duck_db": -22.0,
+    "word_edge_pad_leading_ms": 35,
+    "word_edge_pad_trailing_ms": 50,
+    "cut_crossfade_ms": 20,
+    "sync_link_locked": true,
+    "voice_polish_chain": "standard-broadcast-eq"
+  },
+  "stage_gates": [
+    {
+      "stage": "storyboard-and-scenes",
+      "owner": "director",
+      "required_tool": "scene_tabs",
+      "criteria": "Lock multi-scene tabs (Scene 1 through Scene 4) with shot progression and line-by-line VOICE blocks."
+    },
+    {
+      "stage": "tier-0-archive-ingest",
+      "owner": "asset-pipeline",
+      "required_tool": "open_archive_fetch",
+      "criteria": "Source from Tier 0 archives (Wikimedia Commons, Internet Archive, NASA, Mixkit) with redirect-checked HTTPS allowlist, CaMeL untrusted_data fencing, full FFmpeg decode, and ATTRIBUTIONS.md plus AssetRightsRecord entries."
+    },
+    {
+      "stage": "per-scene-visual-inspection",
+      "owner": "director",
+      "required_tool": "studio_look_at_shot",
+      "criteria": "Inspect every assembled scene frame and any Draw-on-Frame work/inspect/annotated-<ms>.png before opening the next scene."
+    },
+    {
+      "stage": "blind-critic-review",
+      "owner": "lens",
+      "required_tool": "contact_sheet_review",
+      "criteria": "Pass blind Lens critique with CriticVerdict ship across framing, typography, contrast, and anti-slop discipline."
+    },
+    {
+      "stage": "technical-release-gate",
+      "owner": "scout",
+      "required_tool": "ffmpeg_full_decode_and_ebur128",
+      "criteria": "Pass full-stream decode, -14.0 +/- 0.3 LUFS stereo loudness, -1.5 dBTP ceiling, and 100% ATTRIBUTIONS.md audit before HumanAccepted export."
+    }
+  ],
+  "tracks": [
+    {
+      "id": "V1",
+      "kind": "video",
+      "role": "primary-archival-plates",
+      "sync_link": "VOICE"
+    },
+    {
+      "id": "V2",
+      "kind": "video",
+      "role": "detail-inserts-and-documents",
+      "sync_link": "VOICE"
+    },
+    {
+      "id": "G1",
+      "kind": "graphics",
+      "role": "date-stamps-lower-thirds-and-captions",
+      "safe_zone": {
+        "margin_x_pct": 10,
+        "margin_y_pct": 10
+      }
+    },
+    {
+      "id": "VOICE",
+      "kind": "audio",
+      "role": "line-by-line-narration",
+      "duck_target": false
+    },
+    {
+      "id": "MUSIC",
+      "kind": "audio",
+      "role": "documentary-score-bed",
+      "duck_under": "VOICE",
+      "duck_db": -22.0
+    },
+    {
+      "id": "SOUNDS",
+      "kind": "audio",
+      "role": "live-tap-archival-sfx",
+      "duck_under": "VOICE",
+      "duck_db": -12.0
+    }
+  ],
+  "scenes": [
+    {
+      "scene_id": "scene-01",
+      "tab_label": "Scene 1",
+      "title": "Establishing Archival Hook",
+      "duration_sec": 12.0,
+      "shot_progression": "establishing -> medium",
+      "voice_blocks": [
+        {
+          "block_id": "v1-01",
+          "start_sec": 0.4,
+          "end_sec": 5.8,
+          "intent": "Open with the central historical anomaly or unanswered question."
+        },
+        {
+          "block_id": "v1-02",
+          "start_sec": 6.1,
+          "end_sec": 11.4,
+          "intent": "Anchor the place and year while the archival wide frame settles."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s1-plate",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["Internet Archive", "NASA Image and Video Library"],
+          "media_kind": "archival-video-or-highres-still",
+          "attribution_required": true
+        },
+        {
+          "slot_id": "s1-title-card",
+          "track": "G1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["fframes-style-pack"],
+          "media_kind": "date-location-lower-third",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s1-plate",
+          "move_preset": "slow-push-in",
+          "follow_with_hold_sec": 2.5,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.46,
+            "scale": 1.12,
+            "ease_in_ms": 900,
+            "ease_out_ms": 900
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 0.2,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "subtle-projector-click-and-room-air"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-02",
+      "tab_label": "Scene 2",
+      "title": "Historical Context and Map Glide",
+      "duration_sec": 16.0,
+      "shot_progression": "medium -> detail",
+      "voice_blocks": [
+        {
+          "block_id": "v2-01",
+          "start_sec": 0.3,
+          "end_sec": 7.6,
+          "intent": "Establish the timeline and key actors behind the event."
+        },
+        {
+          "block_id": "v2-02",
+          "start_sec": 8.0,
+          "end_sec": 15.3,
+          "intent": "Bridge from geographic context into the first archival document."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s2-map",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["Wikimedia Commons"],
+          "media_kind": "highres-archival-map",
+          "attribution_required": true
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s2-map",
+          "move_preset": "detail-glide-left",
+          "follow_with_hold_sec": 3.5,
+          "clip_keyframe": {
+            "target_x": 0.38,
+            "target_y": 0.52,
+            "scale": 1.24,
+            "ease_in_ms": 1100,
+            "ease_out_ms": 1100
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 0.1,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "soft-paper-turn-accent"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-03",
+      "tab_label": "Scene 3",
+      "title": "Primary Evidence and Proof Hold",
+      "duration_sec": 18.0,
+      "shot_progression": "detail/proof -> comprehension-hold",
+      "voice_blocks": [
+        {
+          "block_id": "v3-01",
+          "start_sec": 0.3,
+          "end_sec": 9.2,
+          "intent": "Quote or cite the primary archival record verbatim while holding frame steady."
+        },
+        {
+          "block_id": "v3-02",
+          "start_sec": 9.6,
+          "end_sec": 17.4,
+          "intent": "Explain why this specific detail changes the mainstream reading."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s3-document",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["Wikimedia Commons", "Internet Archive"],
+          "media_kind": "archival-document-plate",
+          "attribution_required": true
+        },
+        {
+          "slot_id": "s3-callout",
+          "track": "G1",
+          "source_tier": "local-engine",
+          "preferred_providers": ["fframes-style-pack"],
+          "media_kind": "high-contrast-source-citation-bar",
+          "attribution_required": false
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s3-document",
+          "move_preset": "proof-punch-in",
+          "follow_with_hold_sec": 4.5,
+          "clip_keyframe": {
+            "target_x": 0.54,
+            "target_y": 0.42,
+            "scale": 1.32,
+            "ease_in_ms": 650,
+            "ease_out_ms": 750
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 0.25,
+          "lane": "SOUNDS",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "restrained-low-impact-hit"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    },
+    {
+      "scene_id": "scene-04",
+      "tab_label": "Scene 4",
+      "title": "Context Pull-Back and Payoff",
+      "duration_sec": 14.0,
+      "shot_progression": "payoff -> wide-resolution",
+      "voice_blocks": [
+        {
+          "block_id": "v4-01",
+          "start_sec": 0.4,
+          "end_sec": 11.2,
+          "intent": "Deliver the synthesis and let the music bed breathe over the closing frame."
+        }
+      ],
+      "visual_slots": [
+        {
+          "slot_id": "s4-closing-plate",
+          "track": "V1",
+          "source_tier": "tier-0",
+          "preferred_providers": ["NASA Image and Video Library", "Internet Archive"],
+          "media_kind": "wide-resolution-archival-shot",
+          "attribution_required": true
+        }
+      ],
+      "motion_keyframes": [
+        {
+          "slot_id": "s4-closing-plate",
+          "move_preset": "context-pull-back",
+          "follow_with_hold_sec": 3.0,
+          "clip_keyframe": {
+            "target_x": 0.5,
+            "target_y": 0.5,
+            "scale": 1.0,
+            "ease_in_ms": 1000,
+            "ease_out_ms": 1200
+          }
+        }
+      ],
+      "sound_cues": [
+        {
+          "time_sec": 11.4,
+          "lane": "MUSIC",
+          "provider_tier": "tier-0",
+          "preferred_provider": "Mixkit",
+          "cue": "music-swell-and-clean-tail-resolve"
+        }
+      ],
+      "verify_gate": "studio_look_at_shot"
+    }
+  ],
+  "qc_gates": {
+    "wcag_contrast_min": 4.5,
+    "caption_max_lines": 2,
+    "caption_max_chars_per_line": 42,
+    "max_consecutive_aggressive_moves": 2,
+    "require_comprehension_hold": true,
+    "full_decode_required": true,
+    "pii_redaction_required": false,
+    "require_studio_look_at_shot_per_scene": true,
+    "require_lens_blind_verdict": "ship",
+    "attribution_checklist": [
+      "Verify every external clip came from Tier 0 (Wikimedia Commons, Internet Archive, NASA, Mixkit) or an explicitly approved Tier 1 provider.",
+      "Confirm zero use of rejected paid SaaS MCP proxies (aigarage-plugin hosted servers, agentwikis.com).",
+      "Confirm every imported asset passed redirect-checked HTTPS host validation and full FFmpeg decode.",
+      "Confirm all fetched titles, descriptions, and captions were fenced inside CaMeL untrusted_data tags.",
+      "Write complete human-readable entries to project ATTRIBUTIONS.md with title, creator, URL, licence, modifications, and retrieval date.",
+      "Write matching structured AssetRightsRecord rows with SHA-256 hash and commercial-use clearance."
+    ]
+  },
+  "sources": [
+    "src-06",
+    "src-07",
+    "src-08",
+    "src-14",
+    "src-19",
+    "src-20"
+  ]
+}

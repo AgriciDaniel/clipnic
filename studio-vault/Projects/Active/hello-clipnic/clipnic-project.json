@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "slug": "hello-clipnic",
+  "title": "Hello, Clipnic",
+  "kind": "hybrid",
+  "stage": "draft",
+  "latest_sha256": "0f38b97de8019e4b169769bcfa266bff218ae12bdd9190202d5f61510de6e054"
+}

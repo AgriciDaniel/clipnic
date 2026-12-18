@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "status": "domain-adapted",
+  "domain": "Clipnic Multi-Engine Studio",
+  "generic_only": false,
+  "raw_input_types": [
+    "Talking-head and screen MP4/MOV recordings",
+    "FFrames Rust svgr! compositions and AudioMap timelines",
+    "Remotion v4 TypeScript compositions and 21st.dev/community/video blocks",
+    "Parakeet TDT 0.6B v2 word timestamps and blind Lens critic verdicts"
+  ],
+  "importers": [
+    "crates/vh-vault/src/lib.rs"
+  ],
+  "synthesis_modules": [
+    "crates/vh-codefilm/src/router.rs",
+    "crates/vh-score/src/lib.rs"
+  ],
+  "report_renderers": [
+    "crates/vh-edl/src/lib.rs"
+  ],
+  "fixtures": [
+    "studio-vault/Projects/Active/hello-clipnic"
+  ],
+  "tests": [
+    "tests/eval_suite.json"
+  ]
+}
