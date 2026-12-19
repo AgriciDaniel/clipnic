@@ -300,7 +300,6 @@ fn start_detached(_: &StudioVault, _: &RunArgs) -> Result<()> {
 /// until `work/production.json` shows that process live (or it exits), prints the state.
 #[cfg(unix)]
 fn start_detached(vault: &StudioVault, args: &RunArgs) -> Result<()> {
-    use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::process::CommandExt;
 
@@ -320,14 +319,13 @@ fn start_detached(vault: &StudioVault, args: &RunArgs) -> Result<()> {
         .truncate(false)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&start_lock_path)?;
-    // SAFETY: `start_lock` is an open file descriptor owned by this function.
-    if unsafe { libc::flock(start_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        let err = std::io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
+    let _start_lock = match vh_core::fs::FileLock::try_acquire(start_lock) {
+        Ok(guard) => guard,
+        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
             bail!("a production is already starting for this project");
         }
-        return Err(err.into());
-    }
+        Err(err) => return Err(err.into()),
+    };
     if let Some(pid) = vh_produce::live_production_pid(&project_dir) {
         bail!("a production is already running for this project (pid {pid})");
     }

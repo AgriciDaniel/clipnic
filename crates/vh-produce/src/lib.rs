@@ -370,7 +370,11 @@ fn live_lock_holder(work_dir: &Path) -> Option<u32> {
     // A shared lock is refused only while a production holds its exclusive lock.
     match try_flock(&file, libc::LOCK_SH) {
         Ok(false) => Some(lock_holder(&path).unwrap_or(0)),
-        _ => None,
+        Ok(true) => {
+            let _ = file.unlock();
+            None
+        }
+        Err(_) => None,
     }
 }
 
@@ -444,8 +448,11 @@ impl LockGuard {
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        // Clear the pid while still holding the lock; closing the file releases it.
+        // Clear the pid while still holding the lock, then explicitly unlock so a
+        // fork-inherited descriptor cannot keep the lock alive until exec.
         let _ = self.file.set_len(0);
+        #[cfg(unix)]
+        let _ = self.file.unlock();
     }
 }
 
@@ -2568,6 +2575,21 @@ mod tests {
         assert_eq!(live_lock_holder(tmp.path()), None);
         let taken = LockGuard::acquire(tmp.path()).expect("stale lock taken over");
         drop(taken);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lock_releases_even_with_inherited_descriptor() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let first = LockGuard::acquire(tmp.path()).expect("first lock");
+        let inherited = first.file.try_clone().expect("clone lock descriptor");
+        drop(first);
+        assert_eq!(
+            live_lock_holder(tmp.path()),
+            None,
+            "explicit unlock must release flock even while a cloned descriptor stays open"
+        );
+        drop(inherited);
     }
 
     fn write_live_record(dir: &Path, pid: u32, ticks: Option<u64>) {
