@@ -184,14 +184,7 @@ pub fn plan_team_turns(
 /// Builds a concise, dissent-preserving handoff prompt for a supporting specialist
 /// reviewing or extending the lead specialist's turn.
 pub fn build_handoff_context(lead_name: &str, lead_output: &str, target_role: &str) -> String {
-    let trimmed_out = lead_output.trim();
-    let excerpt = if trimmed_out.chars().count() > 2400 {
-        let mut s: String = trimmed_out.chars().take(2397).collect();
-        s.push_str("...");
-        s
-    } else {
-        trimmed_out.to_owned()
-    };
+    let excerpt = lead_output.trim();
 
     format!(
         "Supporting review handoff for {target_role}.\n\

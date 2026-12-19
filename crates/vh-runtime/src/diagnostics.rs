@@ -188,14 +188,20 @@ impl StudioDiagnosticsLog {
     }
 
     /// Logs a `"run.session"` entry when an engine reports a session identifier.
-    pub fn log_run_session(&self, run_id: &str, engine: &str, session_id: &str) -> io::Result<()> {
+    pub fn log_run_session(
+        &self,
+        run_id: &str,
+        engine: &str,
+        model: Option<&str>,
+        session_id: &str,
+    ) -> io::Result<()> {
         self.append_entry(&DiagnosticsEntry {
             timestamp: Timestamp::now().to_string(),
             level: "info".to_owned(),
             event: "run.session".to_owned(),
             run_id: run_id.to_owned(),
             engine: Some(engine.to_owned()),
-            model: None,
+            model: model.map(str::to_owned),
             session_id: Some(session_id.to_owned()),
             message: "session established".to_owned(),
             duration_ms: None,
@@ -210,6 +216,8 @@ impl StudioDiagnosticsLog {
         &self,
         run_id: &str,
         engine: &str,
+        model: Option<&str>,
+        session_id: Option<&str>,
         error_msg: &str,
         exit_code: Option<i32>,
     ) -> io::Result<()> {
@@ -219,8 +227,8 @@ impl StudioDiagnosticsLog {
             event: "run.error".to_owned(),
             run_id: run_id.to_owned(),
             engine: Some(engine.to_owned()),
-            model: None,
-            session_id: None,
+            model: model.map(str::to_owned),
+            session_id: session_id.map(str::to_owned),
             message: error_msg.to_owned(),
             duration_ms: None,
             tokens_in: None,
@@ -230,15 +238,22 @@ impl StudioDiagnosticsLog {
     }
 
     /// Logs a `"run.cancel"` entry when an active studio run is cancelled.
-    pub fn log_run_cancel(&self, run_id: &str, engine: &str, reason: &str) -> io::Result<()> {
+    pub fn log_run_cancel(
+        &self,
+        run_id: &str,
+        engine: &str,
+        model: Option<&str>,
+        session_id: Option<&str>,
+        reason: &str,
+    ) -> io::Result<()> {
         self.append_entry(&DiagnosticsEntry {
             timestamp: Timestamp::now().to_string(),
             level: "warn".to_owned(),
             event: "run.cancel".to_owned(),
             run_id: run_id.to_owned(),
             engine: Some(engine.to_owned()),
-            model: None,
-            session_id: None,
+            model: model.map(str::to_owned),
+            session_id: session_id.map(str::to_owned),
             message: reason.to_owned(),
             duration_ms: None,
             tokens_in: None,
@@ -248,15 +263,22 @@ impl StudioDiagnosticsLog {
     }
 
     /// Logs a `"run.disconnect"` entry when an engine stream disconnects unexpectedly.
-    pub fn log_run_disconnect(&self, run_id: &str, engine: &str, detail: &str) -> io::Result<()> {
+    pub fn log_run_disconnect(
+        &self,
+        run_id: &str,
+        engine: &str,
+        model: Option<&str>,
+        session_id: Option<&str>,
+        detail: &str,
+    ) -> io::Result<()> {
         self.append_entry(&DiagnosticsEntry {
             timestamp: Timestamp::now().to_string(),
             level: "warn".to_owned(),
             event: "run.disconnect".to_owned(),
             run_id: run_id.to_owned(),
             engine: Some(engine.to_owned()),
-            model: None,
-            session_id: None,
+            model: model.map(str::to_owned),
+            session_id: session_id.map(str::to_owned),
             message: detail.to_owned(),
             duration_ms: None,
             tokens_in: None,
@@ -266,10 +288,13 @@ impl StudioDiagnosticsLog {
     }
 
     /// Logs a `"run.complete"` entry with elapsed duration and token totals.
+    #[allow(clippy::too_many_arguments)]
     pub fn log_run_complete(
         &self,
         run_id: &str,
         engine: &str,
+        model: Option<&str>,
+        session_id: Option<&str>,
         duration_ms: u64,
         tokens_in: u64,
         tokens_out: u64,
@@ -280,8 +305,8 @@ impl StudioDiagnosticsLog {
             event: "run.complete".to_owned(),
             run_id: run_id.to_owned(),
             engine: Some(engine.to_owned()),
-            model: None,
-            session_id: None,
+            model: model.map(str::to_owned),
+            session_id: session_id.map(str::to_owned),
             message: format!(
                 "run completed in {duration_ms}ms (tokens_in={tokens_in}, tokens_out={tokens_out})"
             ),
@@ -1414,18 +1439,50 @@ mod tests {
             dir.path().join("_system").join("logs").join("studio.log")
         );
 
-        log.log_run_start("run-1", "agy", Some("gemini-4-neon-high"), "Render title intro")
-            .expect("log_run_start");
-        log.log_run_session("run-1", "agy", "conv-abc-123")
+        log.log_run_start(
+            "run-1",
+            "agy",
+            Some("gemini-4-neon-high"),
+            "Render title intro",
+        )
+        .expect("log_run_start");
+        log.log_run_session("run-1", "agy", Some("gemini-4-neon-high"), "conv-abc-123")
             .expect("log_run_session");
-        log.log_run_error("run-1", "claude", "process failed", Some(2))
-            .expect("log_run_error");
-        log.log_run_cancel("run-1", "codex", "user cancelled run")
-            .expect("log_run_cancel");
-        log.log_run_disconnect("run-1", "agy", "stdout pipe closed early")
-            .expect("log_run_disconnect");
-        log.log_run_complete("run-1", "agy", 4250, 1200, 340)
-            .expect("log_run_complete");
+        log.log_run_error(
+            "run-1",
+            "claude",
+            Some("gemini-4-neon-high"),
+            Some("conv-abc-123"),
+            "process failed",
+            Some(2),
+        )
+        .expect("log_run_error");
+        log.log_run_cancel(
+            "run-1",
+            "codex",
+            Some("gemini-4-neon-high"),
+            Some("conv-abc-123"),
+            "user cancelled run",
+        )
+        .expect("log_run_cancel");
+        log.log_run_disconnect(
+            "run-1",
+            "agy",
+            Some("gemini-4-neon-high"),
+            Some("conv-abc-123"),
+            "stdout pipe closed early",
+        )
+        .expect("log_run_disconnect");
+        log.log_run_complete(
+            "run-1",
+            "agy",
+            Some("gemini-4-neon-high"),
+            Some("conv-abc-123"),
+            4250,
+            1200,
+            340,
+        )
+        .expect("log_run_complete");
 
         let lines = read_recent_log_lines(log.log_path(), 20);
         assert_eq!(lines.len(), 6);
@@ -1446,6 +1503,10 @@ mod tests {
         assert_eq!(entries[1].event, "run.session");
         assert_eq!(entries[1].session_id.as_deref(), Some("conv-abc-123"));
 
+        for entry in &entries[1..] {
+            assert_eq!(entry.model.as_deref(), Some("gemini-4-neon-high"));
+            assert_eq!(entry.session_id.as_deref(), Some("conv-abc-123"));
+        }
         assert_eq!(entries[2].event, "run.error");
         assert_eq!(entries[2].level, "error");
         assert_eq!(entries[2].exit_code, Some(2));
@@ -1598,7 +1659,7 @@ mod tests {
         let dir = tempdir().expect("tempdir");
         let log = StudioDiagnosticsLog::for_vault(dir.path());
         let err_payload = format!("auth failed: API_KEY=supersecret123 Bearer {short_jwt}");
-        log.log_run_error("run-sec", "claude", &err_payload, Some(1))
+        log.log_run_error("run-sec", "claude", None, None, &err_payload, Some(1))
             .expect("log redacted error");
         let raw_on_disk = fs::read_to_string(log.log_path()).expect("read log");
         assert!(!raw_on_disk.contains("supersecret123"));

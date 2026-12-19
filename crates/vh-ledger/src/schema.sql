@@ -1,7 +1,3 @@
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-PRAGMA synchronous = FULL;
-
 CREATE TABLE IF NOT EXISTS projects (
     slug TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -28,14 +24,15 @@ CREATE TABLE IF NOT EXISTS ledger_events (
 );
 
 CREATE TABLE IF NOT EXISTS artifacts (
-    sha256 TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL,
     project_slug TEXT NOT NULL REFERENCES projects(slug),
     rel_path TEXT NOT NULL,
     artifact_type TEXT NOT NULL,
     decoded_ok INTEGER NOT NULL DEFAULT 0,
     ffprobe_json TEXT NOT NULL,
     produced_by_role TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(project_slug, sha256)
 );
 
 CREATE TABLE IF NOT EXISTS approvals (
@@ -60,16 +57,17 @@ CREATE TABLE IF NOT EXISTS approvals (
 CREATE TABLE IF NOT EXISTS reviews (
     review_id TEXT PRIMARY KEY,
     project_slug TEXT NOT NULL REFERENCES projects(slug),
-    artifact_sha256 TEXT NOT NULL REFERENCES artifacts(sha256),
+    artifact_sha256 TEXT NOT NULL,
     reviewer_role TEXT NOT NULL,
     verdict TEXT NOT NULL CHECK(verdict IN ('pass', 'fail', 'dissent')),
     criteria_json TEXT NOT NULL,
     notes TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(project_slug, artifact_sha256) REFERENCES artifacts(project_slug, sha256)
 );
 
 CREATE TABLE IF NOT EXISTS scene_cards (
-    scene_id TEXT PRIMARY KEY,
+    scene_id TEXT NOT NULL,
     project_slug TEXT NOT NULL REFERENCES projects(slug),
     title TEXT NOT NULL,
     summary TEXT NOT NULL,
@@ -77,7 +75,8 @@ CREATE TABLE IF NOT EXISTS scene_cards (
     start_ms INTEGER NOT NULL,
     duration_ms INTEGER NOT NULL,
     status TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(project_slug, scene_id)
 );
 
 CREATE TABLE IF NOT EXISTS frame_annotations (
@@ -191,7 +190,7 @@ CREATE TABLE IF NOT EXISTS critic_verdicts (
 CREATE INDEX IF NOT EXISTS idx_events_project ON ledger_events(project_slug, ledger_seq);
 CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_slug, created_at);
 CREATE INDEX IF NOT EXISTS idx_approvals_project ON approvals(project_slug, human_decision);
-CREATE INDEX IF NOT EXISTS idx_reviews_artifact ON reviews(artifact_sha256);
+CREATE INDEX IF NOT EXISTS idx_reviews_artifact ON reviews(project_slug, artifact_sha256);
 CREATE INDEX IF NOT EXISTS idx_scorecards_project ON scorecards(project_slug, evaluated_at);
 CREATE INDEX IF NOT EXISTS idx_questions_project ON agent_questions(project_slug, status);
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(archived, pinned, updated_at);

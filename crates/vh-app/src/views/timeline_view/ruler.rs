@@ -335,6 +335,59 @@ pub(super) fn render_snap_guide(snap_ms: u64, dur_f: f32, p: Palette) -> Div {
         .bg(p.dot_amber)
 }
 
+pub(super) fn render_range(app: &StudioApp, duration: f32, p: Palette) -> Div {
+    let fraction = |ms: u64| (ms as f32 / duration).min(1.);
+    let start = app.range_start_ms.map(fraction);
+    let end = app.range_end_ms.map(fraction);
+    let mut layer = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(TRACK_INSET_LEFT_PX))
+        .right(px(TRACK_INSET_RIGHT_PX));
+    if let (Some(a), Some(b)) = (start, end)
+        && b > a
+    {
+        layer = layer.child(
+            div()
+                .id("timeline-range-span")
+                .debug_selector(|| "timeline-range-span".into())
+                .absolute()
+                .left(relative(a))
+                .w(relative(b - a))
+                .h_full()
+                .bg(p.dot_blue.opacity(0.12)),
+        );
+    }
+    for (edge, id, inward) in [
+        (start, "timeline-mark-in", true),
+        (end, "timeline-mark-out", false),
+    ] {
+        if let Some(x) = edge {
+            layer = layer.child(
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .absolute()
+                    .left(relative(x))
+                    .ml(px(-1.))
+                    .w(px(2.))
+                    .h_full()
+                    .bg(p.dot_blue)
+                    .child(
+                        div()
+                            .absolute()
+                            .w(px(7.))
+                            .h(px(3.))
+                            .bg(p.dot_blue)
+                            .when(!inward, gpui_kit::Styled::right_0),
+                    ),
+            );
+        }
+    }
+    layer
+}
+
 pub(super) fn render_playhead_line(playhead_frac: f32, p: Palette) -> Div {
     div()
         .absolute()

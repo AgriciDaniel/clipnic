@@ -104,6 +104,7 @@ impl OlderScreen {
     }
 
     pub fn open(self, app: &mut StudioApp, window: &mut Window, cx: &mut Context<StudioApp>) {
+        app.stop_playback_streams();
         app.close_all_popovers();
         match self {
             Self::ProjectlessChat => app.start_new_conversation(window, cx),
@@ -144,6 +145,7 @@ pub fn open_place(app: &mut StudioApp, place: NavSection) {
     if place == NavSection::Studio {
         app.enter_studio_workbench(Some(FilmTab::Review));
     } else {
+        app.stop_playback_streams();
         app.active_section = place;
     }
 }

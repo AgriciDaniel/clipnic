@@ -262,17 +262,20 @@ fn run_wl_paste_bounded(bin: &Path, args: &[&str], max_bytes: usize) -> Option<V
 
     let stdout = child.stdout.take()?;
     let limit = u64::try_from(max_bytes.saturating_add(1)).unwrap_or(u64::MAX);
-    let reader = std::thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = stdout.take(limit).read_to_end(&mut buf);
-        buf
+        let _ = tx.send(buf);
     });
 
     let deadline = Instant::now() + WL_PASTE_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let bytes = reader.join().ok()?;
+                let bytes = rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .ok()?;
                 if !status.success() || bytes.is_empty() || bytes.len() > max_bytes {
                     return None;
                 }
@@ -283,7 +286,6 @@ fn run_wl_paste_bounded(bin: &Path, args: &[&str], max_bytes: usize) -> Option<V
                 if now >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = reader.join();
                     return None;
                 }
                 let remaining = deadline.saturating_duration_since(now);
@@ -292,7 +294,6 @@ fn run_wl_paste_bounded(bin: &Path, args: &[&str], max_bytes: usize) -> Option<V
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
                 return None;
             }
         }
@@ -604,4 +605,17 @@ mod tests {
         assert!(!lines[1].contains("</user_request>"));
         assert!(lines[1].contains("<\\/attached_files><\\/user_request>"));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn council_inherited_stdout() {
+    let start = Instant::now();
+    let result = run_wl_paste_bounded(Path::new("/bin/sh"), &["-c", "sleep 1 & printf late"], 64);
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < WL_PASTE_TIMEOUT + Duration::from_millis(250),
+        "{elapsed:?}"
+    );
+    assert!(result.is_none());
 }

@@ -412,93 +412,123 @@ pub fn render_autocomplete_menu(
 
     let selected_idx = app.autocomplete_selected_idx % items.len();
 
-    Some(
-        div()
-            .id(SharedString::from(format!("{id_prefix}-menu")))
-            .absolute()
-            .left(px(8.0))
-            .right(px(8.0))
-            .bottom_full()
-            .mb(px(6.0))
-            .max_w(px(360.0))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
-            .bg(p.surface_elevated)
-            .border_1()
-            .border_color(p.hairline)
-            .rounded(px(10.0))
-            .p(px(4.0))
-            .shadow_sm()
-            .child(
-                div()
-                    .id(SharedString::from(format!("{id_prefix}-scroll")))
-                    .max_h(px(260.0))
-                    .overflow_y_scrollbar()
-                    .v_flex()
-                    .gap(px(2.0))
-                    .children(items.into_iter().enumerate().map(|(idx, item)| {
-                        let is_selected = idx == selected_idx;
-                        let icon_path = if item.is_media {
-                            "icons/film.svg"
-                        } else {
-                            "icons/sparkles.svg"
-                        };
+    let menu = div()
+        .id(SharedString::from(format!("{id_prefix}-menu")))
+        .debug_selector(|| "composer-completions".into())
+        .w(px(320.0))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .bg(p.surface_elevated)
+        .border_1()
+        .border_color(p.hairline)
+        .rounded(px(10.0))
+        .p(px(4.0))
+        .shadow_sm()
+        .child(
+            div()
+                .id(SharedString::from(format!("{id_prefix}-scroll")))
+                .max_h(px(if app.studio_narrow { 156. } else { 240. }))
+                .overflow_y_scrollbar()
+                .v_flex()
+                .gap(px(2.0))
+                .children(items.into_iter().enumerate().map(|(idx, item)| {
+                    let is_selected = idx == selected_idx;
+                    let icon_path = if item.is_media {
+                        "icons/film.svg"
+                    } else {
+                        "icons/sparkles.svg"
+                    };
 
-                        div()
-                            .id(SharedString::from(format!("{id_prefix}-item-{idx}")))
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .rounded(px(7.0))
-                            .cursor_pointer()
-                            .bg(if is_selected {
-                                p.surface_active
-                            } else {
-                                transparent_black()
-                            })
-                            .when(!is_selected, |el| el.hover(move |s| s.bg(p.surface_hover)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.accept_autocomplete_item(idx, window, cx);
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(icon_svg(icon_path, 13.0, p.text_muted))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .font_medium()
-                                            .text_color(p.text)
-                                            .truncate()
-                                            .child(item.label),
-                                    ),
-                            )
-                            .when(!item.subtitle.is_empty(), |el| {
-                                el.child(
+                    div()
+                        .id(SharedString::from(format!("{id_prefix}-item-{idx}")))
+                        .flex_shrink_0()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(7.0))
+                        .cursor_pointer()
+                        .bg(if is_selected {
+                            p.surface_active
+                        } else {
+                            transparent_black()
+                        })
+                        .when(!is_selected, |el| el.hover(move |s| s.bg(p.surface_hover)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.accept_autocomplete_item(idx, window, cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .min_w_0()
+                                .flex_1()
+                                .child(icon_svg(icon_path, 13.0, p.text_muted))
+                                .child(
                                     div()
-                                        .max_w(px(130.0))
-                                        .flex_shrink_0()
-                                        .text_size(px(11.0))
-                                        .text_color(p.text_muted)
+                                        .text_size(px(12.5))
+                                        .font_medium()
+                                        .text_color(p.text)
                                         .truncate()
-                                        .child(item.subtitle),
-                                )
-                            })
-                    })),
-            )
+                                        .child(menu_label(
+                                            item.label,
+                                            app.slash_menu_open && item.subtitle != "Workflow",
+                                        )),
+                                ),
+                        )
+                        .when(!item.subtitle.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .max_w(px(130.0))
+                                    .flex_shrink_0()
+                                    .text_size(px(11.0))
+                                    .text_color(p.text_muted)
+                                    .truncate()
+                                    .child(item.subtitle),
+                            )
+                        })
+                })),
+        )
+        .into_any_element();
+    Some(
+        anchored()
+            .anchor(Anchor::BottomLeft)
+            .offset(point(px(8.), px(-6.)))
+            .snap_to_window_with_margin(px(8.))
+            .child(menu)
             .into_any_element(),
     )
+}
+
+fn menu_label(label: String, slash: bool) -> String {
+    if !slash || !label.contains(['-', '_']) {
+        return label;
+    }
+    label
+        .split(['-', '_'])
+        .filter_map(|word| {
+            let mut chars = word.chars();
+            let first = chars.next()?;
+            Some(format!("{}{}", first.to_uppercase(), chars.as_str()))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[core::prelude::v1::test]
+fn view_regression_slash_labels() {
+    assert_eq!(
+        menu_label("video-story-edit".into(), true),
+        "Video Story Edit"
+    );
+    assert_eq!(menu_label("my-file.mp4".into(), false), "my-file.mp4");
 }

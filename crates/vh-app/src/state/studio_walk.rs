@@ -889,7 +889,8 @@ fn studio_route_launch() {
                 a.submit_docked_studio_chat(w, cx);
                 a.pick_studio_agent(Some(AgentId::new("audio")));
                 let active = a.active_run_for_conv(id).unwrap().agent_id.clone();
-                a.stop_run_for_conv(id);
+                a.send_queued_message_now(id, 0, cx);
+                assert!(a.is_conv_running(id));
                 a.send_queued_message_now(id, 0, cx);
                 let next = a.active_run_for_conv(id).unwrap().agent_id.clone();
                 let answer = a.active_run_for_conv(id).unwrap().message_id.clone();
@@ -1973,6 +1974,15 @@ fn steer_parallel_chat() {
                 tx.send(done()).unwrap();
             }
             a.tick_background();
+            assert_eq!(a.queued_messages[&id].len(), 2);
+            assert!(a.is_conv_running(&id));
+            assert!(a.rounds[&id].synthesizing);
+            assert_eq!(a.rounds[&id].results.len(), 3);
+            let synthesis = a.conv_active_run[&id];
+            let (tx, rx) = std::sync::mpsc::channel();
+            a.active_runs.get_mut(&synthesis).unwrap().handle.rx = rx;
+            tx.send(done()).unwrap();
+            a.tick_background();
             assert_eq!(a.queued_messages[&id].len(), 1);
             assert_eq!(a.queued_messages[&id][0].body, "Second");
             let old = a.conv_active_run[&id];
@@ -1983,6 +1993,7 @@ fn steer_parallel_chat() {
             assert_ne!(a.conv_active_run[&id], old);
             assert_eq!(a.queued_messages[&id][0].body, "Second");
             a.stop_run_for_conv(&id);
+            assert!(!a.queued_messages.contains_key(&id));
         });
     })
     .unwrap();

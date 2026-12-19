@@ -1067,7 +1067,7 @@ pub(super) fn render_brain_hub(
                 .gap(px(18.0))
                 .child(
                     div()
-                        .w(px(330.0))
+                        .w(px(if active_tab == HubTab::Agents && app.studio_narrow { 232. } else { 330. }))
                         .h_full()
                         .min_h_0()
                         .flex_shrink_0()

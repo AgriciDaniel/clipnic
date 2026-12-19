@@ -1192,6 +1192,8 @@ impl ProjectTimeline {
         Ok(())
     }
     fn overlap_before(&self, idx: usize) -> u64 {
+        #[cfg(test)]
+        OVERLAPS.with(|n| n.set(n.get() + 1));
         if idx == 0 || idx >= self.video_clips.len() {
             return 0;
         }
@@ -1220,14 +1222,20 @@ impl ProjectTimeline {
         }
     }
 
+    fn video_spans(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.video_clips
+            .iter()
+            .enumerate()
+            .scan(0u64, |cursor, (i, clip)| {
+                let start = cursor.saturating_sub(self.overlap_before(i));
+                *cursor = start.saturating_add(clip.effective_duration_ms());
+                Some((start, *cursor))
+            })
+    }
+
     /// Returns total timeline duration in milliseconds across video, overlay, and audio tracks.
     pub fn total_duration_ms(&self) -> u64 {
-        let mut video_end = 0u64;
-        for i in 0..self.video_clips.len() {
-            let start = self.clip_start_ms(i);
-            let end = start.saturating_add(self.video_clips[i].effective_duration_ms());
-            video_end = video_end.max(end);
-        }
+        let video_end = self.video_spans().map(|(_, end)| end).max().unwrap_or(0);
         let overlay_end = self
             .overlays
             .iter()
@@ -1246,9 +1254,7 @@ impl ProjectTimeline {
     /// Returns the index of the video clip active at timeline timestamp `ms`.
     pub fn clip_index_at_ms(&self, ms: u64) -> Option<usize> {
         let mut matched = None;
-        for i in 0..self.video_clips.len() {
-            let start = self.clip_start_ms(i);
-            let end = start.saturating_add(self.video_clips[i].effective_duration_ms());
+        for (i, (start, end)) in self.video_spans().enumerate() {
             if ms >= start && ms < end {
                 matched = Some(i);
             }
@@ -3298,5 +3304,96 @@ mod store_tests {
         assert_eq!(reloaded.undo_count(), 50);
         assert_eq!(reloaded.current.timeline.video_clips.len(), 300);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static OVERLAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn council_linear() {
+    for n in [1000, 5000] {
+        let t = ProjectTimeline {
+            video_clips: vec![VideoTrackClip::new("a".into(), "a".into(), 100); n],
+            ..Default::default()
+        };
+        OVERLAPS.with(|c| c.set(0));
+        assert_eq!(t.total_duration_ms(), n as u64 * 100);
+        assert_eq!(t.clip_index_at_ms(n as u64 * 100), None);
+        let count = OVERLAPS.with(std::cell::Cell::get);
+        eprintln!("{n} cuts: {count} overlap evaluations");
+        assert!(count <= 2 * n);
+    }
+}
+#[test]
+fn council_differential() {
+    let mut seed = 42u64;
+    let mut random = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        seed >> 32
+    };
+    for case in 0..100 {
+        let mut t = ProjectTimeline::default();
+        for _ in 0..if case == 0 { 0 } else { random() % 30 } {
+            let mut c = VideoTrackClip::new("a".into(), "a".into(), random() % 5000);
+            c.speed = [0.5, 1., 1.5, 2.][random() as usize % 4];
+            if random() & 1 == 0 {
+                c.transition_in = TransitionKind::Dissolve;
+                c.transition_ms = random() % 2000;
+            }
+            t.video_clips.push(c);
+        }
+        let spans: Vec<_> = t
+            .video_clips
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let start = t.clip_start_ms(i);
+                (start, start.saturating_add(c.effective_duration_ms()))
+            })
+            .collect();
+        let mut total = spans.iter().map(|s| s.1).max().unwrap_or(0);
+        if case % 3 == 1 {
+            let start_ms = random() % 50000;
+            t.audio_tracks.push(AudioTrackClip {
+                track_id: "audio".into(),
+                asset_path: "a.wav".into(),
+                label: "a".into(),
+                start_ms,
+                duration_ms: 1000,
+                gain_db: 0.,
+                duck_under_voice: false,
+                muted: false,
+            });
+            total = total.max(start_ms + 1000);
+        }
+        if case % 3 == 2 {
+            let start_ms = random() % 50000;
+            t.overlays.push(OverlayClip {
+                overlay_id: "overlay".into(),
+                kind: OverlayKind::TextTitle,
+                source_or_text: "t".into(),
+                start_ms,
+                duration_ms: 2000,
+                x_norm: 0.,
+                y_norm: 0.,
+                scale: 1.,
+                opacity: 1.,
+            });
+            total = total.max(start_ms + 2000);
+        }
+        assert_eq!(t.total_duration_ms(), total);
+        for ms in spans
+            .iter()
+            .flat_map(|&(a, b)| [a, b.saturating_sub(1), b])
+            .chain([0, total, random() % (total + 1)])
+        {
+            assert_eq!(
+                t.clip_index_at_ms(ms),
+                spans.iter().rposition(|&(a, b)| a <= ms && ms < b)
+            );
+        }
     }
 }

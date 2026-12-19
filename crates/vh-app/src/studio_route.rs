@@ -17,7 +17,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "Story Editor",
         "video-story-edit",
-        "cut|cuts|cutting|pace|pacing|retake|retakes|silence|silences|pause|pauses|trim|trimming|split|tighten|jump cuts",
+        "transcript|cut|cuts|cutting|pace|pacing|retake|retakes|silence|silences|pause|pauses|trim|trimming|split|tighten|jump cuts",
     ),
     (
         "Audio Engineer",
@@ -37,8 +37,28 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "Screen Editor",
         "video-screen-edit",
-        "the look|a new look|warmer look|cooler look|cinematic look|color|colors|colour|colours|visual|visuals|thumbnail|thumbnails|grade|grading|contrast|exposure|saturation|huashu design|visual design|deck|mockup",
+        "visual|visuals|thumbnail|thumbnails|huashu design|visual design|deck|mockup",
     ),
+    (
+        "Colourist",
+        "video-colour",
+        "the look|a new look|warmer look|cooler look|cinematic look|color|colors|colour|colours|grade|grading|contrast|exposure|saturation",
+    ),
+    ("Research", "", "research|sources|fact check"),
+    ("Script and Story", "", "script|screenplay"),
+    ("Delivery", "", "export|publish|distribution"),
+    ("Rights and Privacy", "", "licensing|copyright|privacy"),
+    ("VFX Compositor", "", "composite|compositing|vfx"),
+    ("B-roll Director", "", "b roll|broll"),
+    ("Verifier", "", "verify|quality check|qc"),
+    ("Media Engineer", "", "transcode|codec|ingest"),
+    ("Generation Director", "", "generate video|generate images"),
+    ("Native Editor Specialist", "", "premiere|davinci resolve"),
+    ("Code-Video Engineer", "", "remotion|fframes"),
+    ("Trainer", "", "tutorial|teach me"),
+    ("Asset Pipeline Engineer", "", "asset pipeline"),
+    ("Visual Design Critic", "", "design critique"),
+    ("Producer", "", "production schedule|budget"),
 ];
 
 impl StudioRoute {
@@ -69,36 +89,27 @@ impl StudioRoute {
         if let Some(agent) = manual {
             return agent.clone();
         }
-        let expanded = vh_runtime::skill_router::enrich_studio_query(text);
-        let words = expanded
-            .to_ascii_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|s| s.chars().any(char::is_alphabetic))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let query = format!(" {words} ");
-        // One area wins regardless of how often it is repeated. Any second area
-        // hands coordination to intake. Only intent-free follow-ups keep the lead.
-        let mut hits = AREAS.iter().filter(|(_, _, keys)| {
-            keys.split('|')
-                .any(|key| query.contains(&format!(" {key} ")))
-        });
-        let first = hits.next();
-        if let Some((title, skill, _)) = first
-            && hits.next().is_none()
-        {
-            let path = format!("Skills/{skill}/SKILL.md");
-            if let Some(role) = roles
-                .iter()
-                .find(|r| r.role.eq_ignore_ascii_case(title))
-                .or_else(|| roles.iter().find(|r| r.skills.contains(&path)))
-            {
-                return AgentId::new(&role.id);
-            }
+        let (words, hits) = Self::areas(roles, text);
+        if let [only] = hits.as_slice() {
+            return only.clone();
         }
-        if first.is_none()
+        if hits.is_empty()
             && (words.is_empty()
-                || matches!(words.as_str(), "why" | "where" | "still")
+                || vh_runtime::is_conversational_message(text)
+                || matches!(
+                    words.as_str(),
+                    "why"
+                        | "where"
+                        | "still"
+                        | "go ahead"
+                        | "yes"
+                        | "yes apply them"
+                        | "looks good"
+                        | "sounds good"
+                        | "sure"
+                        | "apply them"
+                        | "do it"
+                )
                 || [
                     "why ",
                     "where ",
@@ -118,9 +129,56 @@ impl StudioRoute {
         }
         roles
             .iter()
-            .find(|r| r.role.eq_ignore_ascii_case("Secretary"))
+            .find(|r| r.id == "orchestrator" || r.role.eq_ignore_ascii_case("Orchestrator"))
+            .or_else(|| {
+                roles
+                    .iter()
+                    .find(|r| r.role.eq_ignore_ascii_case("Secretary"))
+            })
             .or_else(|| roles.iter().find(|r| r.area == "orchestration"))
             .map_or_else(|| current.clone(), |r| AgentId::new(&r.id))
+    }
+    pub(crate) fn areas(roles: &[AiRoleContract], text: &str) -> (String, Vec<AgentId>) {
+        let expanded = vh_runtime::skill_router::enrich_studio_query(text);
+        let words = expanded
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| s.chars().any(char::is_alphabetic))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let query = format!(" {words} ");
+        let mut hits = Vec::new();
+        for &(title, skill, keys) in AREAS {
+            if title == "Delivery"
+                && [" srt ", " vtt ", " webvtt "]
+                    .iter()
+                    .any(|format| query.contains(format))
+            {
+                continue;
+            }
+            if !keys
+                .split('|')
+                .any(|key| query.contains(&format!(" {key} ")))
+            {
+                continue;
+            }
+            let path = format!("Skills/{skill}/SKILL.md");
+            if let Some(role) = roles
+                .iter()
+                .find(|r| r.role.eq_ignore_ascii_case(title))
+                .or_else(|| {
+                    roles
+                        .iter()
+                        .find(|r| !skill.is_empty() && r.skills.contains(&path))
+                })
+            {
+                let id = AgentId::new(&role.id);
+                if !hits.contains(&id) {
+                    hits.push(id);
+                }
+            }
+        }
+        (words, hits)
     }
 }
 
@@ -179,7 +237,12 @@ impl StudioApp {
         }
         self.ai_roles
             .iter()
-            .find(|r| r.role.eq_ignore_ascii_case("Secretary"))
+            .find(|r| r.id == "orchestrator" || r.role.eq_ignore_ascii_case("Orchestrator"))
+            .or_else(|| {
+                self.ai_roles
+                    .iter()
+                    .find(|r| r.role.eq_ignore_ascii_case("Secretary"))
+            })
             .map(|role| AgentId::new(&role.id))
             .or_else(|| conv.map(|c| c.lead_agent_id.clone()).filter(known))
             .unwrap_or_else(|| AgentId::new(&self.ai_roles[0].id))
@@ -241,6 +304,29 @@ mod tests {
     }
 
     #[test]
+    fn council_confirmations() {
+        let roles = team();
+        let current = AgentId::new("story-editor");
+        for text in [
+            "Go ahead",
+            "Yes",
+            "Yes, apply them",
+            "Looks good",
+            "Sounds good",
+            "Sure",
+            "Apply them",
+            "Do it",
+            "Thanks!",
+        ] {
+            assert_eq!(
+                StudioRoute::lead(&roles, text, &current, None),
+                current,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn studio_route_requests() {
         let roles = team();
 
@@ -296,14 +382,19 @@ mod tests {
                 ],
             ),
             (
-                "screen-editor",
+                "colour",
                 &[
                     "Give it a warmer look",
                     "Fix the color",
                     "Adjust the colours",
+                    "Increase contrast a bit",
+                ],
+            ),
+            (
+                "screen-editor",
+                &[
                     "Clean up the visuals",
                     "Make a thumbnail",
-                    "Increase contrast a bit",
                     "Improve the CTR",
                 ],
             ),
@@ -312,7 +403,7 @@ mod tests {
                 &["why is it not shown on the editor", "Try again please"],
             ),
             (
-                "secretary",
+                "orchestrator",
                 &[
                     "Make this better",
                     "What would you suggest?",

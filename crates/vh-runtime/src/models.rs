@@ -13,7 +13,20 @@ use std::{
 use vh_core::{EngineKind as Engine, ReasoningEffort as Effort};
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct CodexInfo {
+    pub path: PathBuf,
+    pub version: String,
+    pub hint: Option<String>,
+}
+
+pub fn codex_info() -> Option<CodexInfo> {
+    CURRENT.read().unwrap().codex_info.clone()
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Catalog {
+    #[serde(default)]
+    codex_info: Option<CodexInfo>,
     checked: u64,
     codex: Vec<ModelOption>,
     claude: Vec<ModelOption>,
@@ -185,13 +198,18 @@ fn agy_models(text: &str) -> Vec<ModelOption> {
     models
 }
 
+static BUNDLED_CODEX: LazyLock<Vec<ModelOption>> = LazyLock::new(|| {
+    entries(
+        &serde_json::from_str(include_str!("codex_models.json")).unwrap(),
+        Engine::Codex,
+    )
+});
+
 static CURRENT: LazyLock<RwLock<Catalog>> = LazyLock::new(|| {
     RwLock::new(Catalog {
         checked: 0,
-        codex: entries(
-            &serde_json::from_str(include_str!("codex_models.json")).unwrap(),
-            Engine::Codex,
-        ),
+        codex_info: None,
+        codex: BUNDLED_CODEX.clone(),
         claude: entries(
             &serde_json::from_str(include_str!("claude_models.json")).unwrap(),
             Engine::Claude,
@@ -312,6 +330,16 @@ pub fn load_cache(home: &Path) {
     }
 }
 
+fn update_hint(rows: &[ModelOption]) -> Option<String> {
+    let newest = BUNDLED_CODEX.first()?;
+    (!rows.iter().any(|m| m.id == newest.id)).then(|| {
+        format!(
+            "Codex did not list {}. Update Codex, then click Refresh.",
+            newest.label
+        )
+    })
+}
+
 pub fn refresh(home: &Path, force: bool) -> usize {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let Ok(_guard) = LOCK.try_lock() else {
@@ -322,13 +350,38 @@ pub fn refresh(home: &Path, force: bool) -> usize {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    if !force && now >= c.checked && now - c.checked < 86400 {
+    let detected = crate::engine::probe_codex();
+    let unchanged = c
+        .codex_info
+        .as_ref()
+        .map(|info| (&info.path, &info.version))
+        == detected.as_ref().map(|(path, version)| (path, version));
+    if !force && unchanged && now >= c.checked && now - c.checked < 86400 {
+        // A newer Clipnic build may bundle a new model even with the same CLI.
+        if let Some(info) = &mut c.codex_info {
+            info.hint = update_hint(&c.codex);
+        }
+        *CURRENT.write().unwrap() = c;
         return 0;
     }
+    let fresh_codex = detected
+        .as_ref()
+        .and_then(|_| list(Engine::Codex))
+        .unwrap_or_default();
+    let listed = !fresh_codex.is_empty();
+    c.codex_info = detected.map(|(path, version)| CodexInfo {
+        path,
+        version,
+        hint: if listed {
+            update_hint(&fresh_codex)
+        } else {
+            Some("Could not refresh Codex models. Showing saved models.".into())
+        },
+    });
     let mut count = 0;
     for (rows, fresh) in [
         (&mut c.claude, claude_cache(home)),
-        (&mut c.codex, list(Engine::Codex).unwrap_or_default()),
+        (&mut c.codex, fresh_codex),
         (&mut c.agy, list(Engine::Agy).unwrap_or_default()),
     ] {
         if !fresh.is_empty() {
@@ -337,9 +390,15 @@ pub fn refresh(home: &Path, force: bool) -> usize {
         }
     }
     if count == 0 {
+        c.checked = 0;
+        *CURRENT.write().unwrap() = c;
         return 0;
     }
-    c.checked = now;
+    c.checked = if !listed && c.codex_info.is_some() {
+        0
+    } else {
+        now
+    };
     let path = cache_path(home);
     if let Some(dir) = path.parent()
         && fs::create_dir_all(dir).is_ok()
@@ -683,5 +742,150 @@ mod tests {
                 "build_claude_cmd emitted unsupported --effort low for claude-restricted-5: {args:?}"
             );
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod picker_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn fake(home: &Path, dir: &str, version: &str, model: &str) -> PathBuf {
+        let path = home.join(dir).join("codex");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = --version ]; then echo "codex-cli {version}"; exit 0; fi
+[ "$1" = app-server ] || exit 1
+read -r init
+echo '{{"id":1,"result":{{}}}}'
+read -r ready
+read -r list
+echo '{{"id":2,"result":{{"data":[{{"model":"{model}"}}]}}}}'
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    // Isolate HOME, PATH and the process-wide catalog from parallel tests.
+    fn isolated(name: &str) -> Option<PathBuf> {
+        if let Some(home) = std::env::var_os("PICKER_CHILD") {
+            return Some(home.into());
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        assert!(
+            Command::new(std::env::current_exe().unwrap())
+                .arg(name)
+                .env_clear()
+                .env("PICKER_CHILD", home)
+                .env("HOME", home)
+                .env(
+                    "PATH",
+                    std::env::join_paths(["broken", "bin", "other"].map(|d| home.join(d))).unwrap()
+                )
+                .env("CLIPNIC_AGY_BIN", home.join("missing"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        None
+    }
+
+    #[test]
+    fn picker_path_and_newest() {
+        let Some(home) = isolated("picker_path_and_newest") else {
+            return;
+        };
+        for dir in [".local/bin", ".npm-global/bin", ".cargo/bin"] {
+            fake(&home, dir, "0.8.0", "old");
+        }
+        let bin = fake(&home, "bin", "0.9.0", "old");
+        assert_eq!(find_engine_binary(Engine::Codex), Some(bin.clone()));
+        let broken = fake(&home, "broken", "", "");
+        fs::write(broken, "#!/bin/sh\nexit 1\n").unwrap();
+        let other = fake(&home, "other", "0.10.0", "new");
+        refresh(&home, true);
+        assert_eq!(find_engine_binary(Engine::Codex), Some(other.clone()));
+        fs::remove_file(&other).unwrap();
+        symlink(&bin, &other).unwrap();
+        refresh(&home, true);
+        assert_eq!(find_engine_binary(Engine::Codex), Some(bin.clone()));
+        fs::remove_file(bin).unwrap();
+        refresh(&home, true);
+        assert_eq!(
+            find_engine_binary(Engine::Codex),
+            Some(home.join(".local/bin/codex"))
+        );
+    }
+
+    #[test]
+    fn picker_catalog_update() {
+        let Some(home) = isolated("picker_catalog_update") else {
+            return;
+        };
+        let bin = fake(&home, "bin", "0.9.0", "old");
+        assert_eq!(refresh(&home, false), 1);
+        let saved = read_json(&cache_path(&home)).unwrap();
+        let info = &saved["codex_info"];
+        assert_eq!(info["path"], json!(bin));
+        assert_eq!(info["version"], "0.9.0");
+        let hint = info["hint"].as_str().unwrap();
+        assert!(hint.contains("GPT-6.3 Astra") && hint.contains("Update Codex"));
+        assert_eq!(refresh(&home, false), 0);
+        fake(&home, "bin", "0.10.0", "gpt-6.3-astra");
+        assert_eq!(refresh(&home, false), 1);
+        assert!(read_json(&cache_path(&home)).unwrap()["codex_info"]["hint"].is_null());
+    }
+
+    #[test]
+    fn picker_banner_and_unversioned_codex_still_lists() {
+        let Some(home) = isolated("picker_banner_and_unversioned_codex_still_lists") else {
+            return;
+        };
+        let path = home.join("bin/codex");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Leading date token before the real dotted version must still parse.
+        fs::write(
+            &path,
+            r#"#!/bin/sh
+if [ "$1" = --version ]; then echo "2026-12-18 codex-cli v0.11.0"; exit 0; fi
+[ "$1" = app-server ] || exit 1
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r list
+echo '{"id":2,"result":{"data":[{"model":"gpt-6.3-astra"}]}}'
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(refresh(&home, true), 1);
+        let saved = read_json(&cache_path(&home)).unwrap();
+        assert_eq!(saved["codex_info"]["version"], "0.11.0");
+
+        // Unversioned CLI (--version fails) must still run app-server model listing.
+        fs::write(
+            &path,
+            r#"#!/bin/sh
+if [ "$1" = --version ]; then exit 1; fi
+[ "$1" = app-server ] || exit 1
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r list
+echo '{"id":2,"result":{"data":[{"model":"old-model"}]}}'
+"#,
+        )
+        .unwrap();
+        assert_eq!(refresh(&home, true), 1);
+        let saved = read_json(&cache_path(&home)).unwrap();
+        assert_eq!(saved["codex_info"]["version"], "unknown");
+        assert!(saved["codex_info"]["hint"].as_str().unwrap().contains("Update Codex"));
     }
 }

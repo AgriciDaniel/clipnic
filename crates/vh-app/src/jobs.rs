@@ -277,8 +277,46 @@ impl Drop for PendingDecodeGuard {
     }
 }
 
-type SeekSlot = Arc<(Mutex<Option<FrameDecodeRequest>>, Condvar)>;
-type ChatSeekSlot = Arc<(Mutex<Option<(PathBuf, u64, u32)>>, Condvar)>;
+struct DecodeSlot<T> {
+    pending: Option<T>,
+    closed: bool,
+}
+
+type Decoder<T> = Arc<(Mutex<DecodeSlot<T>>, Condvar)>;
+type SeekSlot = Decoder<FrameDecodeRequest>;
+type ChatSeekSlot = Decoder<(PathBuf, u64, u32)>;
+
+fn decoder<T>() -> Decoder<T> {
+    Arc::new((
+        Mutex::new(DecodeSlot {
+            pending: None,
+            closed: false,
+        }),
+        Condvar::new(),
+    ))
+}
+
+fn close_decoder<T>(slot: &Decoder<T>) {
+    let (lock, ready) = &**slot;
+    let mut state = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.closed = true;
+    state.pending = None;
+    ready.notify_all();
+}
+
+fn next_decode<T>(slot: &Decoder<T>) -> Option<T> {
+    let (lock, ready) = &**slot;
+    let state = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    ready
+        .wait_while(state, |s| !s.closed && s.pending.is_none())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .pending
+        .take()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 struct FileIdentity {
@@ -290,9 +328,30 @@ struct FileIdentity {
 
 type FileStamp = Option<FileIdentity>;
 
+#[derive(Default)]
+pub(crate) struct MediaStamps(HashMap<PathBuf, FileStamp>);
+
+impl MediaStamps {
+    fn get(&mut self, path: &Path) -> FileStamp {
+        if let Some(stamp) = self.0.get(path) {
+            return *stamp;
+        }
+        let stamp = file_stamp(path);
+        self.0.insert(path.to_owned(), stamp);
+        stamp
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static STAMP_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn file_stamp(path: &Path) -> FileStamp {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt as _;
+    #[cfg(test)]
+    STAMP_COUNT.set(STAMP_COUNT.get() + 1);
     let metadata = std::fs::metadata(path).ok()?;
     Some(FileIdentity {
         len: metadata.len(),
@@ -377,6 +436,8 @@ pub struct JobQueue {
 
 impl Drop for JobQueue {
     fn drop(&mut self) {
+        close_decoder(&self.seek_slot);
+        close_decoder(&self.chat_seek_slot);
         self.clear_timeline_media();
         self.shutdown_exports();
         self.stop_all_live_watchers();
@@ -410,6 +471,10 @@ impl JobQueue {
                 unsafe extern "C" {
                     fn nice(increment: std::ffi::c_int) -> std::ffi::c_int;
                 }
+                // If startup fails, the spawn path retries with the worker's priority.
+                if guard.niceness > 0 {
+                    let _ = vh_core::proc::prepare_media_launcher();
+                }
                 // SAFETY: nice takes a scalar and touches no Rust memory.
                 unsafe { nice(guard.niceness) };
             }
@@ -419,49 +484,35 @@ impl JobQueue {
 
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel();
-        let seek_slot: SeekSlot = Arc::new((Mutex::new(None), Condvar::new()));
+        let seek_slot: SeekSlot = decoder();
         let pending_frame_decodes = Arc::new(AtomicUsize::new(0));
-        let chat_seek_slot: ChatSeekSlot = Arc::new((Mutex::new(None), Condvar::new()));
+        let chat_seek_slot: ChatSeekSlot = decoder();
 
         // Coalescing frame decoder backed by bounded LRU `FramePreviewCache`.
         let worker_slot = Arc::clone(&seek_slot);
         let worker_pending = Arc::clone(&pending_frame_decodes);
         let worker_tx = tx.clone();
         std::thread::spawn(move || {
-            let (lock, cvar) = &*worker_slot;
             let mut cache = FramePreviewCache::new(64);
-            loop {
-                let req = {
-                    let mut guard = lock
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    while guard.is_none() {
-                        guard = cvar
-                            .wait(guard)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    }
-                    guard.take()
-                };
-                if let Some(req) = req {
-                    let _pending_guard = PendingDecodeGuard(Arc::clone(&worker_pending));
-                    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        cache
-                            .get_or_extract_filtered(
-                                &req.path,
-                                req.ms,
-                                req.max_width,
-                                req.vf_extra.as_deref(),
-                            )
-                            .ok()
-                            .and_then(|png| decode_png_to_render_image(&png))
-                    }));
-                    if let Ok(Some(image)) = decoded {
-                        let _ = worker_tx.send(BackgroundJobEvent::FrameReady {
-                            generation: req.generation,
-                            slug: req.slug,
-                            image,
-                        });
-                    }
+            while let Some(req) = next_decode(&worker_slot) {
+                let _pending_guard = PendingDecodeGuard(Arc::clone(&worker_pending));
+                let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    cache
+                        .get_or_extract_filtered(
+                            &req.path,
+                            req.ms,
+                            req.max_width,
+                            req.vf_extra.as_deref(),
+                        )
+                        .ok()
+                        .and_then(|png| decode_png_to_render_image(&png))
+                }));
+                if let Ok(Some(image)) = decoded {
+                    let _ = worker_tx.send(BackgroundJobEvent::FrameReady {
+                        generation: req.generation,
+                        slug: req.slug,
+                        image,
+                    });
                 }
             }
         });
@@ -471,21 +522,8 @@ impl JobQueue {
         let chat_worker_slot = Arc::clone(&chat_seek_slot);
         let chat_worker_tx = tx.clone();
         std::thread::spawn(move || {
-            let (lock, cvar) = &*chat_worker_slot;
-            loop {
-                let req = {
-                    let mut guard = lock
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    while guard.is_none() {
-                        guard = cvar
-                            .wait(guard)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    }
-                    guard.take()
-                };
-                if let Some((path, timestamp_ms, max_width)) = req
-                    && let Ok(png) = extract_preview_frame_png(&path, timestamp_ms, max_width)
+            while let Some((path, timestamp_ms, max_width)) = next_decode(&chat_worker_slot) {
+                if let Ok(png) = extract_preview_frame_png(&path, timestamp_ms, max_width)
                     && let Some(image) = decode_png_to_render_image(&png)
                     && chat_worker_tx
                         .send(BackgroundJobEvent::ChatVideoFrameReady {
@@ -953,10 +991,10 @@ impl JobQueue {
         let mut guard = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.is_none() {
+        if guard.pending.is_none() {
             self.pending_frame_decodes.fetch_add(1, Ordering::Release);
         }
-        *guard = Some(FrameDecodeRequest {
+        guard.pending = Some(FrameDecodeRequest {
             generation: self.frame_generation.fetch_add(1, Ordering::Relaxed) + 1,
             slug,
             path,
@@ -2172,6 +2210,7 @@ impl JobQueue {
         agent_md_path: PathBuf,
         skill_uris: Vec<String>,
         prompt: String,
+        link: vh_runtime::protocol::LinkedWorker,
     ) {
         let tx = self.tx.clone();
         let label = format!("Delegate `{role_label}` to background specialist worker");
@@ -2248,6 +2287,21 @@ impl JobQueue {
                 &launch_opts,
             ) {
                 Ok(spawned) => {
+                    let owner = pool.clone();
+                    let tab = spawned.tab_id;
+                    if !link.attach(move || {
+                        std::thread::spawn(move || {
+                            if let Err(e) = owner.stop_tab(&tab) {
+                                eprintln!("Could not stop linked worker: {e}");
+                            }
+                        });
+                    }) {
+                        let _ = tx.send(BackgroundJobEvent::Finished {
+                            label,
+                            message: "Worker cancelled during startup".into(),
+                        });
+                        return;
+                    }
                     match pool.dispatch_structured_brief(&spawned.pane_id, &brief_path, &brief_spec)
                     {
                         Ok(()) => {
@@ -2426,6 +2480,7 @@ impl JobQueue {
 
     // Submit a complete snapshot. Replacing the pending list drops obsolete
     // work even on undo (revision numbers need not increase).
+    #[cfg(test)]
     pub fn spawn_load_clip_filmstrip(
         &self,
         slug: ProjectSlug,
@@ -2433,13 +2488,35 @@ impl JobQueue {
         clips: impl IntoIterator<Item = (String, PathBuf, f64, f64)>,
         displayed: &HashMap<String, Tiles>,
     ) {
+        self.submit_filmstrips(
+            slug,
+            revision,
+            clips,
+            displayed,
+            &mut MediaStamps::default(),
+        );
+    }
+
+    pub fn submit_filmstrips(
+        &self,
+        slug: ProjectSlug,
+        revision: u64,
+        clips: impl IntoIterator<Item = (String, PathBuf, f64, f64)>,
+        displayed: &HashMap<String, Tiles>,
+        stamps: &mut MediaStamps,
+    ) {
+        let keys = clips
+            .into_iter()
+            .map(|(id, path, start, end)| {
+                let stamp = stamps.get(&path);
+                (id, Strip(path, start.to_bits(), end.to_bits(), stamp))
+            })
+            .collect::<Vec<_>>();
         let mut pool = self.strips.lock().unwrap();
         let old = std::mem::take(&mut pool.recipients);
         pool.target = Some((slug, revision));
         pool.waiting.clear();
-        for (id, path, start, end) in clips {
-            let stamp = file_stamp(&path);
-            let key = Strip(path, start.to_bits(), end.to_bits(), stamp);
+        for (id, key) in keys {
             if !pool.recipients.contains_key(&key)
                 && !pool.running.contains_key(&key)
                 && !pool.ready.contains_key(&key)
@@ -2661,8 +2738,19 @@ impl JobQueue {
         });
     }
 
+    #[cfg(test)]
     pub fn spawn_stitched_waveform(&self, slug: ProjectSlug, revision: u64, clips: AudioCuts) {
-        let stamps: Vec<_> = clips.iter().map(|(path, ..)| file_stamp(path)).collect();
+        self.submit_waveform(slug, revision, clips, &mut MediaStamps::default());
+    }
+
+    pub fn submit_waveform(
+        &self,
+        slug: ProjectSlug,
+        revision: u64,
+        clips: AudioCuts,
+        cache: &mut MediaStamps,
+    ) {
+        let stamps: Vec<_> = clips.iter().map(|(path, ..)| cache.get(path)).collect();
         let mut state = self.waves.lock().unwrap();
         if clips.is_empty() {
             state.latest = None;
@@ -2994,7 +3082,7 @@ impl JobQueue {
         let mut guard = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = Some((path, timestamp_ms, max_width));
+        guard.pending = Some((path, timestamp_ms, max_width));
         cvar.notify_one();
     }
 }
@@ -4172,6 +4260,30 @@ pub(crate) fn scaffold_engine_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wave4_decoder_shutdown() {
+        let workers: Vec<_> = (0..20)
+            .map(|_| {
+                let q = JobQueue::new();
+                (
+                    Arc::downgrade(&q.seek_slot),
+                    Arc::downgrade(&q.chat_seek_slot),
+                )
+            })
+            .collect();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while workers
+            .iter()
+            .any(|(a, b)| a.strong_count() + b.strong_count() != 0)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "decoder workers still alive"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

@@ -392,14 +392,16 @@ impl StudioApp {
             let visible = visible_ids(&current.timeline, start, end);
             clips.sort_by_key(|(id, ..)| !visible.contains(id));
         }
-        self.jobs.spawn_load_clip_filmstrip(
+        let mut stamps = crate::jobs::MediaStamps::default();
+        self.jobs.submit_filmstrips(
             slug.clone(),
             current.revision,
             clips,
             &self.clip_filmstrips,
+            &mut stamps,
         );
         self.jobs
-            .spawn_stitched_waveform(slug.clone(), current.revision, audio);
+            .submit_waveform(slug.clone(), current.revision, audio, &mut stamps);
     }
 
     fn apply_project_refresh(&mut self, slug: &ProjectSlug, project: Project) {

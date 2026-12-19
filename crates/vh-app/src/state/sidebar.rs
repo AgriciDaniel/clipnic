@@ -107,6 +107,10 @@ impl StudioApp {
             self.show_notice("Could not open projects");
             return;
         };
+        if matches!(action, Action::Restore) && !self.vault.project_dir(slug).is_dir() {
+            self.show_notice("Cannot restore. Move the project folder from Projects/Archived to Projects/Active first.");
+            return;
+        }
         let result = match action {
             Action::Pin => db.pin_project(slug, !self.pinned(slug)).map_err(Into::into),
             Action::Archive | Action::Restore => db

@@ -205,6 +205,28 @@ pub(crate) fn render_chip(
         if engine != expanded {
             continue;
         }
+        if engine == EngineKind::Codex
+            && let Some(info) = vh_runtime::models::codex_info()
+        {
+            let row = |text: String| {
+                div()
+                    .debug_selector(|| text.clone())
+                    .px(px(8.))
+                    .text_size(px(12.))
+                    .text_color(p.text_secondary)
+                    .child(text)
+            };
+            if let Some(hint) = info.hint {
+                groups = groups.child(row(hint).text_color(p.text));
+            }
+            let path = info.path.display().to_string();
+            groups = groups.child(row(format!("Codex {}", info.version))).child(
+                row(path.clone())
+                    .truncate()
+                    .id("codex-path")
+                    .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
+            );
+        }
         let choices = model_choices(engine);
         let mut list = div()
             .id(SharedString::from(format!("choices-{}", engine.as_str())))
@@ -388,5 +410,56 @@ mod tests {
             assert_eq!(Target::Chat(b.id).current(app).model, "gpt-6.3-astra");
             assert_eq!(app.studio_defaults.engine, EngineKind::Codex);
         });
+    }
+
+    #[gpui::test]
+    fn picker_renders_codex_details(cx: &mut gpui::TestAppContext) {
+        // Cache loading changes process-wide defaults. Keep this fixture isolated.
+        if std::env::var_os("PICKER_UI_CHILD").is_none() {
+            assert!(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .arg("picker_renders_codex_details")
+                    .env("PICKER_UI_CHILD", "1")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".cache/clipnic");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rows = vh_runtime::available_models;
+        let cache = serde_json::json!({
+            "checked": 1,
+            "codex": &rows(EngineKind::Codex)[1..],
+            "claude": rows(EngineKind::Claude),
+            "agy": rows(EngineKind::Agy),
+            "codex_info": {"path": "/opt/bin/codex", "version": "0.9.0", "hint": "GPT-6.3 Astra missing. Update Codex."}
+        });
+        std::fs::write(dir.join("models.json"), cache.to_string()).unwrap();
+        vh_runtime::models::load_cache(tmp.path());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply_studio_theme(true, None, cx);
+        });
+        let vault = vh_vault::StudioVault::new(tmp.path().to_owned());
+        let bus = std::sync::Arc::new(vh_mcp::StudioEventBus::new());
+        let (view, win) = cx.add_window_view(|w, cx| StudioApp::new(vault, bus, w, cx));
+        view.update_in(win, |app, _, _| {
+            app.model_menu_open = true;
+            app.model_provider = Some(EngineKind::Codex);
+        });
+        win.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        for id in [
+            "GPT-6.3 Astra missing. Update Codex.",
+            "Codex 0.9.0",
+            "/opt/bin/codex",
+        ] {
+            assert!(win.debug_bounds(id).is_some(), "missing menu row {id}");
+        }
     }
 }

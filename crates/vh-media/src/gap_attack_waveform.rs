@@ -12,22 +12,11 @@ fn buffered_reference(samples: &[f32], bins: usize, trimmed: bool) -> Vec<f32> {
     let n = samples.len();
     (0..bins)
         .map(|i| {
-            let (start, end) = if trimmed {
-                let start = (i * n) / bins;
-                if start >= n {
-                    return 0.0;
-                }
-                let end = (((i + 1) * n) / bins).clamp(start + 1, n);
-                (start, end)
-            } else {
-                let width = (n / bins).max(1);
-                let start = i * width;
-                if start >= n {
-                    return 0.0;
-                }
-                let end = ((i + 1) * width).min(n);
-                (start, end)
-            };
+            if !trimmed && n < bins {
+                return samples.get(i).map_or(0.0, |x| 0.0_f32.max(x.abs()).min(1.0));
+            }
+            let start = i * n / bins;
+            let end = ((i + 1) * n / bins).max(start + 1);
             samples[start..end]
                 .iter()
                 .fold(0.0_f32, |p, x| p.max(x.abs()))

@@ -228,11 +228,8 @@ pub fn validate_preview_vf_extra(vf: &str) -> Result<Option<&str>, MediaError> {
 
 pub use vh_core::proc::spawn_media_child;
 
-fn media_output(cmd: &mut Command) -> std::io::Result<Output> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    spawn_media_child(cmd)?.wait_with_output()
+fn media_output(cmd: &mut Command, tool: &str) -> Result<Output, MediaError> {
+    run_tool_bounded(cmd, Duration::from_mins(30), 0, 64 * 1024, tool, &|| false)
 }
 
 fn run_tool_bounded(
@@ -692,7 +689,7 @@ pub fn guarded_trim_and_promote(
     ])
     .arg(&staging);
 
-    let out = media_output(&mut cmd)?;
+    let out = media_output(&mut cmd, "ffmpeg trim")?;
     if !out.status.success() {
         return Err(MediaError::ToolFailed {
             tool: "ffmpeg trim".to_owned(),
@@ -732,10 +729,11 @@ fn read_peaks(mut pipe: impl Read, bins: usize, trimmed: bool) -> std::io::Resul
     let mut consumed = 0;
     let mut last = 0_f32;
     for (i, peak) in peaks.iter_mut().enumerate() {
-        let end = if trimmed {
+        let end = if trimmed || count >= bins {
             ((i + 1) * count / bins).max(i * count / bins + 1).min(count)
         } else {
-            ((i + 1) * (count / bins).max(1)).min(count)
+            // Preserve zero padding for short full-track waveforms.
+            (i + 1).min(count)
         };
         if trimmed && consumed == end {
             *peak = last;
@@ -1066,7 +1064,6 @@ pub fn extract_clip_filmstrip_cancelable(
     let height = tile_height.clamp(36, 180);
     let start = in_sec.max(0.0);
     let dur = (out_sec - start).max(0.1);
-    let fps_val = (count as f64 / dur).max(0.1);
 
     let dir = tempfile::Builder::new().prefix("vh-filmstrip-").tempdir()?;
     let tmp_dir = dir.path();
@@ -1090,7 +1087,7 @@ pub fn extract_clip_filmstrip_cancelable(
             .arg(path)
             .args([
                 "-vf",
-                &format!("fps={fps_val:.4},scale=-2:{height}:flags=fast_bilinear"),
+                &format!("fps={count}/{dur:.3},scale=-2:{height}:flags=fast_bilinear"),
                 "-frames:v",
                 &count.to_string(),
             ])
@@ -1724,12 +1721,11 @@ fn gap_exact_peaks() {
             for trimmed in [true, false] {
                 let reference: Vec<_> = (0..4)
                     .map(|i| {
-                        let width = (n / 4).max(1);
-                        let (start, end) = if trimmed {
+                        let (start, end) = if trimmed || n >= 4 {
                             let start = i * n / 4;
                             (start, ((i + 1) * n / 4).max(start + 1))
                         } else {
-                            ((i * width).min(n), ((i + 1) * width).min(n))
+                            (i.min(n), (i + 1).min(n))
                         };
                         samples[start..end]
                             .iter()
@@ -1773,3 +1769,82 @@ fn gap_late_render_collision() {
 
 #[cfg(test)]
 mod gap_attack_waveform;
+
+#[test]
+fn regression_long_filmstrip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("colors.mkv");
+    assert!(
+        Command::new("ffmpeg")
+            .stdin(Stdio::null())
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=64x64:r=1:d=60[r];color=blue:s=64x64:r=1:d=60[b];[r][b]concat=n=2:v=1:a=0",
+                "-c:v",
+                "ffv1",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let tiles = extract_clip_filmstrip(&src, 0., 120., 6, 64).unwrap();
+    assert_eq!(tiles.len(), 6);
+    assert!(tiles[0] != tiles[5], "last tile still red");
+    assert_eq!(tiles[2], tiles[0]);
+    assert_eq!(tiles[3], tiles[5]);
+}
+
+#[test]
+fn regression_full_waveform_tail() {
+    let data: Vec<_> = [0., 0.2, 0., 0.4, 0., 0., -0.9_f32]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    assert_eq!(
+        read_peaks(data.as_slice(), 4, false).unwrap(),
+        [0., 0.2, 0.4, 0.9]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn regression_trim_and_qc_stderr() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    if std::env::var_os("VH_TEST_NOISY_FFMPEG").is_none() {
+        let tool = tmp.path().join("ffmpeg");
+        std::fs::write(&tool, "#!/bin/sh\nprintf '%0131072d' 0 >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let probe = tmp.path().join("ffprobe");
+        std::fs::write(&probe, "#!/bin/sh\necho '{}'\n").unwrap();
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            Command::new(std::env::current_exe().unwrap())
+                .arg("regression_trim_and_qc_stderr")
+                .env("VH_TEST_NOISY_FFMPEG", "1")
+                .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display()))
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let src = tmp.path().join("input.mp4");
+    std::fs::write(&src, []).unwrap();
+    let dest = ConfinedPath::new(tmp.path(), Path::new("out.mp4")).unwrap();
+    let lengths = [
+        guarded_trim_and_promote(&src, &dest, 0., None, &GuardConfig::default()).unwrap_err(),
+        qc::detect_black_and_frozen_frames(&src).unwrap_err(),
+    ]
+    .map(|err| match err {
+        MediaError::ToolFailed { stderr, .. } => stderr.len(),
+        _ => panic!("{err}"),
+    });
+    assert_eq!(lengths, [65536; 2]);
+}

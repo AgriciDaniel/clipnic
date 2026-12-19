@@ -352,8 +352,44 @@ assert sys.stdin.read() == ''
 }
 
 #[cfg(unix)]
+fn isolated_test_passed(out: &std::process::Output) -> bool {
+    out.status.success()
+        && String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|line| line.starts_with("test result: ok. 1 passed;"))
+}
+
+#[cfg(unix)]
+#[test]
+fn wave4_reject_empty_reexec() {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "missing_test_after_rename"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(!isolated_test_passed(&out));
+}
+
+#[cfg(unix)]
 #[test]
 fn atk2_stdin_closed_and_no_leaked_child_or_fd_on_every_exit_path() {
+    // Isolate process-wide /proc/self/fd counting from parallel tests in the same binary.
+    if std::env::var_os("CLIPNIC_ATK2_FD_CHILD").is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "engine::tests::atk2_stdin_closed_and_no_leaked_child_or_fd_on_every_exit_path",
+            ])
+            .env("CLIPNIC_ATK2_FD_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            isolated_test_passed(&status),
+            "isolated fd-leak child failed: {status:?}"
+        );
+        return;
+    }
+
     let count_open_fds = || {
         std::fs::read_dir("/proc/self/fd").map_or(0, std::iter::Iterator::count)
     };

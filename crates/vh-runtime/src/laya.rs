@@ -381,20 +381,17 @@ impl LayaDecisionEngine {
             notes.push("Configured in offline Rust fallback-only mode.".to_owned());
         } else if venv_present {
             notes.push(format!(
-                "Verified executable non-symlink Python at {}.",
+                "Verified executable Python at {}.",
                 venv_python.display()
             ));
-        } else if is_symlink_path(&self.venv_dir)
-            || is_symlink_path(&venv_bin)
-            || is_symlink_path(&venv_python)
-        {
+        } else if is_symlink_path(&self.venv_dir) || is_symlink_path(&venv_bin) {
             notes.push(format!(
-                "Skipped {} because strict policy requires non-symlink venv directories and executable.",
+                "Skipped {} because strict policy requires non-symlink venv directories.",
                 venv_python.display()
             ));
         } else {
             notes.push(format!(
-                "Venv Python not found at {}; using Rust heuristic fallback.",
+                "Venv Python missing or not executable at {}; using Rust heuristic fallback.",
                 venv_python.display()
             ));
         }
@@ -472,7 +469,7 @@ impl LayaDecisionEngine {
 
     /// Selects the highest-probability choice from `choices` for `text`.
     ///
-    /// Uses the offline CPU `Laya` subprocess only when a non-symlink venv
+    /// Uses the offline CPU `Laya` subprocess only when a venv
     /// Python executable and locally cached weights are present; otherwise
     /// falls back cleanly to the deterministic pure-Rust heuristic.
     pub fn decide_choice(&self, text: &str, choices: &[&str]) -> CalibratedDecision {
@@ -573,7 +570,7 @@ impl LayaDecisionEngine {
         if !is_non_symlink_dir(&bin_dir) {
             return false;
         }
-        is_executable_non_symlink_file(&bin_dir.join("python3"))
+        is_executable_file(&bin_dir.join("python3"))
     }
 
     fn can_invoke_laya_subprocess(&self) -> bool {
@@ -830,14 +827,14 @@ fn is_symlink_path(path: &Path) -> bool {
         && fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
-fn is_executable_non_symlink_file(path: &Path) -> bool {
+fn is_executable_file(path: &Path) -> bool {
     if path.as_os_str().is_empty() {
         return false;
     }
-    let Ok(meta) = fs::symlink_metadata(path) else {
+    let Ok(meta) = fs::metadata(path) else {
         return false;
     };
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+    if !meta.is_file() {
         return false;
     }
     #[cfg(unix)]
@@ -1744,6 +1741,15 @@ mod tests {
         assert!(valid_report.weights_cached);
         assert!(valid_report.laya_ready);
 
+        let linked = temp_root.path().join("linked");
+        fs::create_dir_all(linked.join("bin")).unwrap();
+        let python = linked.join("bin/python3");
+        symlink(&real_python, &python).unwrap();
+        let engine = LayaDecisionEngine::with_paths(linked, cache_dir.clone());
+        assert!(engine.doctor().laya_ready);
+        fs::set_permissions(&real_python, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!engine.doctor().venv_present);
+        fs::set_permissions(&real_python, fs::Permissions::from_mode(0o755)).unwrap();
         let symlink_venv = temp_root.path().join("symlink-venv");
         symlink(&real_venv, &symlink_venv).expect("create symlinked venv_dir");
         let symlink_venv_engine = LayaDecisionEngine::with_paths(symlink_venv, cache_dir.clone());

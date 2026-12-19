@@ -1592,6 +1592,17 @@ pub fn handle_project(vault: &StudioVault, action: ProjectAction) -> Result<()> 
             } else {
                 false
             };
+            if let Err(error) = ledger.archive_project(&slug, true) {
+                if moved {
+                    std::fs::rename(&archived_dir, &active_dir).with_context(|| {
+                        format!("Archive flag failed ({error}) and directory rollback failed")
+                    })?;
+                }
+                return Err(error.into());
+            }
+            if moved {
+                eprintln!("Project folder moved to Projects/Archived/{slug}/");
+            }
             emit_json(&serde_json::json!({
                 "ok": true,
                 "slug": proj.slug,
@@ -2672,6 +2683,34 @@ pub fn handle_doctor(vault: &StudioVault) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn archive_syncs_sidebar() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let vault = StudioVault::new(tmp.path());
+        handle_project(
+            &vault,
+            ProjectAction::New {
+                slug: "demo".into(),
+                title: "Demo".into(),
+                kind: "recorded".into(),
+            },
+        )?;
+        handle_project(
+            &vault,
+            ProjectAction::Archive {
+                slug: "demo".into(),
+            },
+        )?;
+        assert!(
+            tmp.path()
+                .join("Projects/Archived/demo/PROJECT.md")
+                .is_file()
+        );
+        let ledger = Ledger::open(&vault.ledger_path())?;
+        assert!(ledger.list_projects()?.is_empty());
+        assert!(ledger.sidebar_projects()?[0].1.archived);
+        Ok(())
+    }
     #[test]
     fn packaging_failed_publish_cleans_up_temp() {
         let tmp = tempfile::tempdir().unwrap();

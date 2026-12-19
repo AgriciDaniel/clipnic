@@ -224,7 +224,8 @@ fn atk2_rename_hello_clipnic_sample_and_both_binaries_work() {
     assert_eq!(meta["slug"], "hello-clipnic");
     assert_eq!(meta["title"], "Hello, Clipnic");
 
-    // Both `clipnic` and `vh` binaries must work and report Clipnic 0.1.0.
+    // Both `clipnic` and `vh` binaries must work and report the current Clipnic version.
+    let version = env!("CARGO_PKG_VERSION");
     let tmp = tempfile::tempdir().unwrap();
     let scratch_vault = tmp.path().join("vault");
     std::fs::create_dir_all(&scratch_vault).unwrap();
@@ -234,8 +235,8 @@ fn atk2_rename_hello_clipnic_sample_and_both_binaries_work() {
         assert!(ver.status.success(), "{name} --version failed");
         let stdout = String::from_utf8_lossy(&ver.stdout);
         assert!(
-            stdout.contains("0.1.0"),
-            "{name} --version should print 0.1.0, got: {stdout}"
+            stdout.contains(version),
+            "{name} --version should print {version}, got: {stdout}"
         );
 
         let list = Command::new(&bin)

@@ -9,7 +9,7 @@ pub enum Delivery {
 }
 
 struct Pending {
-    receipt: std::sync::mpsc::Receiver<bool>,
+    receipt: vh_runtime::protocol::Broadcast,
     agent: AgentId,
     conversation: ConversationId,
     message: QueuedChatMessage,
@@ -17,6 +17,12 @@ struct Pending {
 
 #[derive(Default)]
 pub struct Steering {
+    sequence: u64,
+    pub(super) waiting: HashSet<ConversationId>,
+    pub(super) workers: HashMap<ConversationId, Vec<vh_runtime::protocol::LinkedWorker>>,
+    pub(super) productions: HashMap<ProjectSlug, ConversationId>,
+    pub(super) cancelled_starts: HashSet<ProjectSlug>,
+    pub(super) spawn_error: Option<String>,
     pending: Vec<Pending>,
     saving: Option<std::sync::mpsc::Receiver<Option<MessageRecord>>>,
     pub helpers: HashSet<u64>,
@@ -31,7 +37,10 @@ impl Steering {
     }
 
     pub fn needs_poll(&self) -> bool {
-        self.saving.is_some() || !self.pending.is_empty() || !self.chips.is_empty()
+        !self.waiting.is_empty()
+            || self.saving.is_some()
+            || !self.pending.is_empty()
+            || !self.chips.is_empty()
     }
 
     pub fn expire(&mut self, now: Instant) -> bool {
@@ -67,7 +76,7 @@ impl StudioApp {
         delivery: Delivery,
     ) {
         if delivery == Delivery::Replace {
-            self.stop_run_for_conv(&conv.id);
+            self.stop_current_turn(&conv.id);
             self.dispatch_conversation_user_turn(
                 conv,
                 &message.body,
@@ -83,17 +92,35 @@ impl StudioApp {
         {
             let (_, _, mut text) = format_user_turn_parts(&message.body, &message.attachments);
             self.append_timeline_context(&mut text, message.timeline_tag.as_ref());
-            if let Some(receipt) = run.handle.steer(text) {
+            let agent = run.agent_id.clone();
+            let engine = run.engine;
+            let run_id = run.run_id;
+            self.steering.sequence = self.steering.sequence.wrapping_add(1);
+            let signal = vh_runtime::protocol::ControlSignal::Steer {
+                parent_turn_id: self
+                    .rounds
+                    .get(&conv.id)
+                    .map_or_else(|| run_id.to_string(), |r| r.id.clone()),
+                seq: self.steering.sequence,
+                instruction: text,
+            };
+            let mut receipt = signal.send(
+                self.active_runs
+                    .values()
+                    .filter(|r| r.conv_id == conv.id)
+                    .map(|r| (r.agent_id.to_string(), &r.handle)),
+            );
+            if receipt.poll() != Some(false) {
                 self.steering.pending.push(Pending {
                     receipt,
-                    agent: run.agent_id.clone(),
+                    agent,
                     conversation: conv.id.clone(),
                     message,
                 });
-                self.show_notice("Sending to the running turn");
+                self.show_notice("Sending to all running specialists");
                 return;
             }
-            note = Some(if run.engine == EngineKind::Agy {
+            note = Some(if engine == EngineKind::Agy {
                 "Antigravity takes this after the current step"
             } else {
                 "This engine will take your message after the current turn"
@@ -130,13 +157,12 @@ impl StudioApp {
             dirty = true;
         }
         // Serialize ledger writes without waiting on either a pipe or SQLite in the UI.
-        let ready = self.steering.pending.iter().enumerate().find_map(|(i, p)| {
-            match p.receipt.try_recv() {
-                Ok(ok) => Some((i, ok)),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some((i, false)),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            }
-        });
+        let ready = self
+            .steering
+            .pending
+            .iter_mut()
+            .enumerate()
+            .find_map(|(i, p)| p.receipt.poll().map(|ok| (i, ok)));
         let Some((index, accepted)) = ready else {
             return dirty;
         };
@@ -162,6 +188,10 @@ impl StudioApp {
                 self.show_notice("Could not find the conversation for the steering message");
             }
             return true;
+        }
+        if let Some(round) = self.rounds.get_mut(&pending.conversation) {
+            round.original.push_str("\nUser update: ");
+            round.original.push_str(&pending.message.body);
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.steering.saving = Some(rx);
@@ -200,7 +230,11 @@ impl StudioApp {
         self.steering.pending.push(Pending {
             conversation: run.conv_id.clone(),
             agent: run.agent_id.clone(),
-            receipt: rx,
+            receipt: {
+                let mut b = vh_runtime::protocol::Broadcast::default();
+                b.add(run.agent_id.to_string(), Some(rx));
+                b
+            },
             message: QueuedChatMessage {
                 body: "Hold the title for two seconds".into(),
                 studio: None,

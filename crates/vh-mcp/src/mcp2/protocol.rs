@@ -283,9 +283,7 @@ fn validate_mcp_headers(
 
     if let Some(proto) = hdrs.get("mcp-protocol-version") {
         let allowed = proto == PROTOCOL_VERSION
-            || (!strict_v2
-                && method == "initialize"
-                && LEGACY_PROTOCOL_VERSIONS.contains(&proto.as_str()));
+            || (!strict_v2 && LEGACY_PROTOCOL_VERSIONS.contains(&proto.as_str()));
         if !allowed {
             return Some(json!({
                 "reason": "unsupported_protocol_version",
@@ -1066,6 +1064,7 @@ fn handle_tasks_cancel(req_id: Value, params: &Map<String, Value>, state: &McpSe
     };
     match ledger.cancel_task(task_id, reason) {
         Ok(task) => {
+            super::tools::notify_task(state, &task);
             let mut result = json!({ "task": task_record_to_json(&task) });
             sanitize_value_no_host_paths(&mut result, state.vault.root());
             jsonrpc_result(req_id, result)
@@ -1105,6 +1104,7 @@ fn handle_tasks_resume(req_id: Value, params: &Map<String, Value>, state: &McpSe
     };
     match ledger.resume_task(task_id, next_step) {
         Ok(task) => {
+            super::tools::notify_task(state, &task);
             let mut result = json!({ "task": task_record_to_json(&task) });
             sanitize_value_no_host_paths(&mut result, state.vault.root());
             jsonrpc_result(req_id, result)
@@ -1122,5 +1122,14 @@ fn handle_tasks_resume(req_id: Value, params: &Map<String, Value>, state: &McpSe
             Some(json!({ "reason": "task_already_terminal" })),
         ),
         Err(_) => jsonrpc_error(req_id, -32603, "Internal error", None),
+    }
+}
+
+#[test]
+fn regression_legacy_post_initialize_headers() {
+    let headers = BTreeMap::from([("mcp-protocol-version".into(), "2025-11-25".into())]);
+    for method in ["notifications/initialized", "tools/list", "ping"] {
+        assert_eq!(validate_mcp_headers(&headers, method, &Map::new(), false), None);
+        assert!(validate_mcp_headers(&headers, method, &Map::new(), true).is_some());
     }
 }

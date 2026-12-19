@@ -292,10 +292,19 @@ impl Render for StudioApp {
 
 // Keep the open file in main for the lifetime of the application. Never unlink
 // the lock file: contenders must all lock the same inode across restarts.
+struct VaultLock(std::fs::File);
+
+impl Drop for VaultLock {
+    fn drop(&mut self) {
+        // Explicit unlock releases the open file description even if a child forked before exec.
+        let _ = self.0.unlock();
+    }
+}
+
 fn claim_vault(
     vault: &StudioVault,
     socket: &std::path::Path,
-) -> std::io::Result<Option<std::fs::File>> {
+) -> std::io::Result<Option<VaultLock>> {
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt as _;
     #[cfg(unix)]
@@ -315,7 +324,7 @@ fn claim_vault(
         .truncate(false)
         .open(system.join("app.lock"))?;
     match lock.try_lock() {
-        Ok(()) => return Ok(Some(lock)),
+        Ok(()) => return Ok(Some(VaultLock(lock))),
         Err(std::fs::TryLockError::Error(err)) => return Err(err),
         Err(std::fs::TryLockError::WouldBlock) => {}
     }
@@ -1000,7 +1009,7 @@ mod tests {
             assert_eq!(app.active_section, NavSection::Projects);
             assert!(app.is_dark);
             assert!(!app.split_studio_open);
-            assert_eq!(app.new_conv_agent.as_str(), "secretary");
+            assert_eq!(app.new_conv_agent.as_str(), "orchestrator");
             assert_eq!(app.design_boards.len(), 9);
             assert_eq!(app.aspect_guide, AspectRatioGuide::Off);
             assert_eq!(app.studio_doctor.pillars.len(), 15);

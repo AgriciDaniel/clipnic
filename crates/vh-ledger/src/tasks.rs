@@ -293,6 +293,19 @@ impl Ledger {
         Ok((existing, false))
     }
 
+    /// Loads a single task by `idempotency_key`, returning `Ok(None)` if it does not exist.
+    pub fn get_task_by_idempotency_key(
+        &self,
+        idempotency_key: &str,
+    ) -> Result<Option<McpTaskRecord>, LedgerError> {
+        let sql = format!("SELECT {SELECT_TASK_COLUMNS} FROM mcp_tasks WHERE idempotency_key = ?1");
+        let raw = self
+            .conn
+            .query_row(&sql, params![idempotency_key], RawTaskRow::from_row)
+            .optional()?;
+        raw.map(RawTaskRow::into_record).transpose()
+    }
+
     /// Loads a single task by `task_id`, returning `Ok(None)` if it does not exist.
     pub fn get_task(&self, task_id: &str) -> Result<Option<McpTaskRecord>, LedgerError> {
         let sql = format!("SELECT {SELECT_TASK_COLUMNS} FROM mcp_tasks WHERE task_id = ?1");

@@ -491,7 +491,8 @@ impl StudioVault {
             has_hot_cache: self.root.join("wiki").join("hot.md").is_file(),
             has_index: self.root.join("wiki").join("index.md").is_file(),
             has_source_ledger: ledger_path.is_file(),
-            has_evals: self.root.join("evals").is_dir(),
+            has_evals: self.root.join("evals").is_dir()
+                || self.root.join("tests/eval_suite.json").is_file(),
             has_brain_mcp: self
                 .root
                 .join("scripts")
@@ -824,9 +825,9 @@ impl StudioVault {
         };
 
         let mut md = format!(
-            "---\ntype: project\nslug: \"{}\"\ntitle: \"{}\"\nkind: \"{}\"\nstage: \"{}\"\nupdated_at: \"{}\"\n---\n\n# {}\n\n- **Stage**: `{}`\n- **Kind**: `{}`\n\n## Verified Artifacts\n\n",
+            "---\ntype: project\nslug: \"{}\"\ntitle: {}\nkind: \"{}\"\nstage: \"{}\"\nupdated_at: \"{}\"\n---\n\n# {}\n\n- **Stage**: `{}`\n- **Kind**: `{}`\n\n## Verified Artifacts\n\n",
             project.slug,
-            project.title,
+            serde_json::to_string(&project.title)?,
             project.kind.as_str(),
             project.stage.as_str(),
             project.updated_at,
@@ -1971,6 +1972,25 @@ mod tests {
         (tmp, vault, proj)
     }
 
+    #[test]
+    fn title_is_one_quoted_yaml_scalar() {
+        let (_tmp, vault, mut project) = notes_project();
+        project.title = "A \"cut\" \\ path\nnext".into();
+        let note =
+            std::fs::read_to_string(vault.project_obsidian_view(&project, &[], &[]).unwrap())
+                .unwrap();
+        assert!(
+            note.lines()
+                .any(|line| line == r#"title: "A \"cut\" \\ path\nnext""#)
+        );
+    }
+    #[test]
+    fn health_detects_eval_suite() {
+        let (tmp, vault, _) = notes_project();
+        std::fs::create_dir(tmp.path().join("tests")).unwrap();
+        std::fs::write(tmp.path().join("tests/eval_suite.json"), "[]").unwrap();
+        assert!(vault.brain_health().unwrap().has_evals);
+    }
     #[test]
     fn concurrent_writers_only_one_notes_cas_succeeds() {
         let (_tmp, vault, proj) = notes_project();

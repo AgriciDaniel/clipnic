@@ -479,6 +479,10 @@ fn run() -> Result<i32> {
     run_cli(Cli::parse())
 }
 
+fn failure_errno(err: &anyhow::Error) -> Option<i32> {
+    vh_core::failure::raw_errno(err.chain())
+}
+
 fn run_cli(cli: Cli) -> Result<i32> {
     COMPACT_JSON_OUTPUT.store(cli.json, Ordering::Relaxed);
     let vault_root = resolve_vault(cli.vault);
@@ -500,15 +504,59 @@ fn run_cli(cli: Cli) -> Result<i32> {
         Commands::Transcript {
             action: TranscriptAction::Transcribe { .. },
         } => "transcribe",
-        _ => "job",
+        Commands::Mcp(_) => "mcp",
+        Commands::AuditMcp(_) => "audit-mcp",
+        Commands::Install(_) => "install",
+        Commands::Uninstall(_) => "uninstall",
+        Commands::Connect(_) => "connect",
+        Commands::App { .. } => "app",
+        Commands::Brain { .. } => "brain",
+        Commands::Skills { .. } => "skills",
+        Commands::Workflows { .. } => "workflows",
+        Commands::Agents { .. } => "agents",
+        Commands::Chat { .. } => "chat",
+        Commands::Laya { .. } => "laya",
+        Commands::Doctor => "doctor",
+        Commands::Project { .. } => "project",
+        Commands::Plan { .. } => "plan",
+        Commands::Packaging { .. } => "packaging",
+        Commands::Files { .. } => "files",
+        Commands::Rights { .. } => "rights",
+        Commands::Media { .. } => "media",
+        Commands::Audio { .. } => "audio",
+        Commands::Archive { .. } => "archive",
+        Commands::Stock { .. } => "stock",
+        Commands::Review { .. } => "review",
+        Commands::Annotation { .. } => "annotation",
+        Commands::Approval { .. } => "approval",
+        Commands::Verify { .. } => "verify",
+        Commands::Scorecard { .. } => "scorecard",
+        Commands::Task { .. } => "task",
+        Commands::Polish { .. } => "polish",
+        Commands::Deliver { .. } => "deliver",
+        Commands::Route { .. } => "route",
+        Commands::Fframes { .. } => "fframes",
+        Commands::Remotion { .. } => "remotion",
+        Commands::HuashuMotion { .. } => "huashu-motion",
+        Commands::HuashuArt { .. } => "huashu-art",
+        Commands::HuashuDesign { .. } => "huashu-design",
+        Commands::Nuwa { .. } => "nuwa",
+        Commands::Darwin { .. } => "darwin",
+        Commands::Forensics { .. } => "forensics",
+        Commands::Captions { .. } => "captions",
+        Commands::Critic { .. } => "critic",
+        Commands::Design { .. } => "design",
+        Commands::StyleTeardown { .. } => "style-teardown",
+        Commands::Flow { .. } => "flow",
+        Commands::Director { .. } => "director",
+        Commands::Produce { .. } => "produce",
+        Commands::Qc { .. } => "qc",
+        Commands::Transcript { .. } => "transcript",
+        Commands::Cache { .. } => "cache",
     };
     let result = dispatch(&vault_root, cli.command, cli.json);
     if !matches!(result, Ok(0)) {
-        let errno = result
-            .as_ref()
-            .err()
-            .and_then(|err| err.downcast_ref::<std::io::Error>())
-            .and_then(std::io::Error::raw_os_error);
+        let errno = result.as_ref().err().and_then(failure_errno);
         vh_core::failure::record(&vault_root, "cli", operation, errno);
     }
     result
@@ -612,6 +660,31 @@ mod tests {
     use super::*;
     use vh_core::EngineKind;
     use vh_runtime::build_mcp_attachment_for_run;
+
+    #[test]
+    fn regression_logs_nested_errno() {
+        let cause = anyhow::Error::new(std::io::Error::from_raw_os_error(13)).context("private");
+        let err = anyhow::Error::new(std::io::Error::other(cause.into_boxed_dyn_error()));
+        assert_eq!(failure_errno(&err), Some(13));
+    }
+
+    #[test]
+    fn regression_logs_project() {
+        let root = tempfile::tempdir().unwrap();
+        let cli = Cli::parse_from([
+            "clipnic",
+            "--vault",
+            root.path().to_str().unwrap(),
+            "project",
+            "show",
+            "--slug",
+            "missing",
+        ]);
+        assert!(!matches!(run_cli(cli), Ok(0)));
+        let raw = std::fs::read_to_string(root.path().join("_system/logs/failures.jsonl")).unwrap();
+        let entry: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(entry["operation"], "project");
+    }
 
     #[test]
     fn failed_import_logs_only_metadata() {

@@ -1,4 +1,5 @@
 //! Best effort diagnostics. Codex RPC failures additionally include a redacted response.
+use crate::fs::FileLock;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -28,6 +29,13 @@ pub(crate) fn directory_sync_warning(fallback: &Path, error: &io::Error) {
             (root.as_path(), *source)
         });
     record(root, source, "directory_sync_warning", error.raw_os_error());
+}
+
+/// Extract only the numeric OS code, skipping wrappers without an errno.
+pub fn raw_errno<'a>(
+    mut chain: impl Iterator<Item = &'a (dyn std::error::Error + 'static)>,
+) -> Option<i32> {
+    chain.find_map(|cause| cause.downcast_ref::<io::Error>()?.raw_os_error())
 }
 
 pub fn record(root: &Path, source: &'static str, operation: &'static str, errno: Option<i32>) {
@@ -68,8 +76,7 @@ fn append(root: &Path, line: &[u8]) -> io::Result<()> {
         }
     }
     // Serialize rotation across processes without blocking a failing job.
-    let lock = File::open(&dir)?;
-    lock.try_lock()?;
+    let _lock = FileLock::try_acquire(File::open(&dir)?)?;
     let path = dir.join("failures.jsonl");
     if let Ok(meta) = path.symlink_metadata() {
         if !meta.is_file() {
@@ -97,6 +104,25 @@ fn append(root: &Path, line: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn releases_log_lock_even_with_an_inherited_descriptor() {
+        let root = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        let dir = root.join("_system/logs");
+        fs::create_dir_all(&dir).unwrap();
+        let file = File::open(&dir).unwrap();
+        // Like fork before exec, dup keeps the same open file description alive.
+        let inherited = file.try_clone().unwrap();
+        let lock = FileLock::try_acquire(file).unwrap();
+        let contended = append(&root, b"{}\n").unwrap_err();
+        drop(lock);
+        let next = append(&root, b"{}\n");
+        drop(inherited);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(contended.kind(), io::ErrorKind::WouldBlock);
+        next.unwrap();
+    }
 
     #[test]
     fn rotates_and_omits_host_paths() {

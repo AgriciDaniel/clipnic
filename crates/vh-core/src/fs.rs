@@ -424,3 +424,33 @@ fn gap_directory_sync_warning() -> io::Result<()> {
 #[cfg(test)]
 #[path = "gap_attack_dir_sync.rs"]
 mod gap_attack_dir_sync;
+
+/// Exclusive lock released even when another descriptor survives a fork.
+pub struct FileLock(File);
+impl FileLock {
+    pub fn try_acquire(file: File) -> io::Result<Self> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn council_duplicate_descriptor() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(ulid::Ulid::new().to_string());
+    fs::create_dir(&path).unwrap();
+    let file = File::open(&path).unwrap();
+    let _dup = file.try_clone().unwrap();
+    let lock = FileLock::try_acquire(file).unwrap();
+    drop(lock);
+    let next = File::open(&path).unwrap();
+    let result = next.try_lock();
+    fs::remove_dir(path).unwrap();
+    result.unwrap();
+}

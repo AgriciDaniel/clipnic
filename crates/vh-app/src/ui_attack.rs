@@ -236,8 +236,8 @@ fn atk_route_start_from_idea_routes_typed_idea() {
         ("Clean up my audio and master to -14 LUFS", "audio"),
         ("Zoom in on the beat with smooth keyframes", "motion"),
         ("Add captions and export an SRT", "captions"),
-        ("Make a thumbnail with warm color grading", "screen-editor"),
-        ("Fix the audio and captions", "secretary"),
+        ("Make a thumbnail with warm color grading", "orchestrator"),
+        ("Fix the audio and captions", "orchestrator"),
     ];
     let results: Vec<(&str, &str, String)> = cx
         .update_window(handle, |_, _w, cx| {
@@ -301,8 +301,8 @@ fn atk_route_queued_message_keeps_route_when_chip_changes_before_dispatch() {
                 // 3. Before Dash finishes, user resets the chip to Automatic for their next turn.
                 app.pick_studio_agent(None);
 
-                // 4. Dash stops and queued message dispatches.
-                app.stop_run_for_conv(&conv.id);
+                // Confirm Stop and send to dispatch the selected message.
+                app.send_queued_message_now(&conv.id, 0, cx);
                 app.send_queued_message_now(&conv.id, 0, cx);
                 let got = app
                     .active_run_for_conv(&conv.id)

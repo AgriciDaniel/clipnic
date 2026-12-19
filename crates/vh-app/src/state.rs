@@ -295,7 +295,9 @@ pub struct ActiveChatRun {
     pub live_media_refs: Vec<ChatMediaRef>,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub model: Option<String>,
     pub session_id: Option<String>,
+    discard_session: bool,
     pub last_checkpoint_at: Instant,
     pub active_tool_label: Option<String>,
     /// When the engine last sent any event (text, thinking, tool step, usage).
@@ -304,11 +306,13 @@ pub struct ActiveChatRun {
 
 pub struct PendingDeleteConv {
     pub conv: ConversationRecord,
-    pub messages: Vec<MessageRecord>,
+    pub snapshot: vh_ledger::ConversationSnapshot,
 }
 
 #[derive(Debug, Clone)]
 pub struct ActiveTrimDrag {
+    pub total_duration_ms: u64,
+    pub original_duration_ms: u64,
     pub clip_id: String,
     pub edge: TrimEdge,
     pub start_x: f32,
@@ -915,6 +919,8 @@ pub struct StudioApp {
     timeline_tag: Option<TimelineTag>,
     #[cfg(test)]
     capture_requests: Option<Vec<RunRequest>>,
+    #[cfg(test)]
+    route_inputs: Vec<String>,
     pub focus_handle: FocusHandle,
     app_window: AnyWindowHandle,
     pending_draft_restore: Option<String>,
@@ -1034,6 +1040,7 @@ pub struct StudioApp {
     pub worker_pool: Option<BackgroundWorkerPool>,
     pub active_workers: Vec<WorkerSnapshot>,
     pub pending_team_queues: HashMap<ConversationId, VecDeque<AgentId>>,
+    rounds: HashMap<ConversationId, vh_runtime::protocol::RoundBarrier>,
     conv_round_leads: HashMap<ConversationId, (String, String)>,
     pub last_round_lead_name: String,
     pub last_round_lead_body: String,
@@ -1086,6 +1093,8 @@ pub struct StudioApp {
     unsaved_timelines: HashMap<ProjectSlug, (TimelineHistory, String)>,
     pub timeline_warning: Option<String>,
     pub timeline_history: TimelineHistory,
+    slider_drag: Option<(&'static str, ProjectSlug, Option<String>, u64)>,
+    coalesce_slider_move: bool,
     pub timeline_file_mtime: Option<std::time::SystemTime>,
     timeline_saver: TimelineSaveWorker,
     pub(super) bg_wake: Arc<BackgroundWake>,
@@ -1682,7 +1691,7 @@ impl StudioApp {
             hero_emblem_interacted: false,
             hero_suggestions_open: true,
             new_conv_project: None,
-            new_conv_agent: AgentId::new("secretary"),
+            new_conv_agent: AgentId::new("orchestrator"),
             new_conv_team: Vec::new(),
             new_conv_engine: studio_defaults.engine,
             new_conv_model: studio_defaults.model.clone(),
@@ -1720,6 +1729,7 @@ impl StudioApp {
             worker_pool: None,
             active_workers: Vec::new(),
             pending_team_queues: HashMap::new(),
+            rounds: HashMap::new(),
             conv_round_leads: HashMap::new(),
             last_round_lead_name: String::new(),
             last_round_lead_body: String::new(),
@@ -1759,7 +1769,7 @@ impl StudioApp {
             sound_group_filter: 0,
             pexels_media_type: "video".to_owned(),
             pexels_results: Vec::new(),
-            docked_chat_agent: AgentId::new("story-editor"),
+            docked_chat_agent: AgentId::new("orchestrator"),
             studio_chat_route: None,
             studio_routes: crate::studio_route::StudioRoute::default(),
             timeline_blocked: false,
@@ -1768,6 +1778,8 @@ impl StudioApp {
             unsaved_timelines: HashMap::new(),
             timeline_warning: None,
             timeline_history: TimelineHistory::new(ProjectTimeline::default()),
+            slider_drag: None,
+            coalesce_slider_move: false,
             timeline_file_mtime: None,
             timeline_saver: TimelineSaveWorker::default(),
             bg_wake: Arc::new(BackgroundWake::new()),
@@ -1881,6 +1893,8 @@ impl StudioApp {
             timeline_tag: None,
             #[cfg(test)]
             capture_requests: None,
+            #[cfg(test)]
+            route_inputs: Vec::new(),
             timeline_scrub_start: None,
             overlays: Vec::new(),
             undone_overlays: Vec::new(),
@@ -2313,6 +2327,9 @@ impl StudioApp {
     }
 
     pub fn open_studio_for_project(&mut self, slug: &ProjectSlug, tab: FilmTab) {
+        if self.film_tab == FilmTab::Review && tab != FilmTab::Review {
+            self.stop_playback_streams();
+        }
         self.film_tab = tab;
         self.active_section = NavSection::Studio;
         if self.selected_slug.as_ref() == Some(slug) {
@@ -2423,6 +2440,10 @@ impl StudioApp {
             self.film_tab = tab;
         } else if self.film_tab == FilmTab::Media {
             self.film_tab = FilmTab::Review;
+        }
+
+        if self.film_tab != FilmTab::Review {
+            self.stop_playback_streams();
         }
 
         // Prefer the active conversation's running turn, otherwise any active run in `active_runs`.
@@ -3050,6 +3071,8 @@ impl StudioApp {
                 .staged_attachments(AttachmentTarget::NewConversation)
                 .is_empty();
         if !has_draft {
+            self.new_conv_agent = AgentId::new("orchestrator");
+            self.new_conv_team.clear();
             self.new_conv_engine = self.studio_defaults.engine;
             self.new_conv_model.clone_from(&self.studio_defaults.model);
             self.new_conv_effort = self.studio_defaults.effort;
@@ -3908,7 +3931,15 @@ impl StudioApp {
         }));
 
         let title = Self::derive_conv_title(&bubble_body);
-        let mut participants = vec![self.new_conv_agent.clone()];
+        let lead = if self.new_conv_agent.as_str() == "orchestrator"
+            && self.new_conv_team.is_empty()
+            && pending_action.is_none()
+        {
+            self.resolve_studio_lead(None, raw, None)
+        } else {
+            self.new_conv_agent.clone()
+        };
+        let mut participants = vec![lead.clone()];
         for extra in &self.new_conv_team {
             if !participants.contains(extra) {
                 participants.push(extra.clone());
@@ -3923,7 +3954,7 @@ impl StudioApp {
         let Ok(conv) = ledger.create_conversation(NewConversationParams {
             title,
             project_slug: target_slug,
-            lead_agent_id: self.new_conv_agent.clone(),
+            lead_agent_id: lead,
             participants,
             engine: self.new_conv_engine,
             model: Some(self.new_conv_model.clone()),
@@ -3961,7 +3992,7 @@ impl StudioApp {
         self.active_section = NavSection::Conversation;
         self.refresh_from_ledger();
         self.mirror_conversation_to_markdown(&conv.id);
-        self.queue_and_launch_team_round(&conv, &prompt_turn, &prompt_turn, pending_action);
+        self.queue_and_launch_team_round(&conv, &prompt_turn, raw, pending_action);
         self.scroll_active_chat_to_bottom();
     }
 
@@ -4400,7 +4431,7 @@ impl StudioApp {
         else {
             return;
         };
-        self.stop_run_for_conv(conv_id);
+        self.stop_current_turn(conv_id);
         self.dispatch_conversation_user_turn(
             &conv,
             &queued.body,
@@ -4493,7 +4524,37 @@ impl StudioApp {
         for step in plan.into_iter().skip(1) {
             queue.push_back(step.agent_id);
         }
-        let parallel = matches!(first_agent.as_str(), "secretary" | "nova") && !queue.is_empty();
+        let coordinator = matches!(
+            first_agent.as_str(),
+            "orchestrator" | "atlas" | "secretary" | "nova"
+        );
+        if coordinator && queue.is_empty() && !planning_text.contains('@') {
+            let (_, areas) = crate::studio_route::StudioRoute::areas(&self.ai_roles, planning_text);
+            if areas.len() > 1 {
+                queue.extend(
+                    areas
+                        .into_iter()
+                        .take(vh_runtime::MAX_AUTO_SUMMONS_PER_ROUND),
+                );
+            }
+        }
+        let parallel = coordinator && !queue.is_empty();
+        self.rounds.remove(&conv.id);
+        if parallel {
+            let names = queue
+                .iter()
+                .map(|a| a.as_str().to_owned())
+                .collect::<Vec<_>>();
+            self.rounds.insert(
+                conv.id.clone(),
+                vh_runtime::protocol::RoundBarrier::new(
+                    &conv.id.to_string(),
+                    first_agent.as_str(),
+                    user_turn,
+                    &names,
+                ),
+            );
+        }
         let slots = Self::helper_limit().saturating_sub(self.steering.helpers.len());
         let helpers = if parallel {
             queue.drain(..slots.min(queue.len())).collect::<Vec<_>>()
@@ -4511,22 +4572,57 @@ impl StudioApp {
         );
         self.last_round_lead_name.clone_from(&lead_name);
         self.last_round_lead_body.clear();
-        self.conv_round_leads
-            .insert(conv.id.clone(), (lead_name, String::new()));
-        self.launch_native_chat_run_for_agent(
-            conv,
-            &first_agent,
-            user_turn,
-            None,
-            library_action,
+        let initial = if parallel {
+            format!(
+                "Plan only. Specialists are working independently. Wait for their reports before executing. Do not delegate.\n{user_turn}"
+            )
+        } else {
+            user_turn.to_owned()
+        };
+        self.conv_round_leads.insert(
+            conv.id.clone(),
+            (
+                lead_name,
+                if !parallel && self.pending_team_queues.contains_key(&conv.id) {
+                    format!("Original request: {user_turn}\n")
+                } else {
+                    String::new()
+                },
+            ),
         );
+        self.launch_native_chat_run_for_agent(conv, &first_agent, &initial, None, library_action);
         if self.is_conv_running(&conv.id) {
-            for helper in helpers {
-                let prompt = format!(
-                    "Work in parallel with Nova. Handle only your specialist role. Do not delegate.\n\n{user_turn}"
-                );
-                self.launch_agent(conv, &helper, &prompt, None, None, true);
+            if parallel && self.pending_team_queues.contains_key(&conv.id) {
+                self.steering.waiting.insert(conv.id.clone());
             }
+            for helper in helpers {
+                self.launch_specialist(conv, &helper, None);
+            }
+        } else {
+            self.rounds.remove(&conv.id);
+            self.pending_team_queues.remove(&conv.id);
+        }
+    }
+
+    fn launch_specialist(
+        &mut self,
+        conv: &ConversationRecord,
+        agent: &AgentId,
+        retry: Option<String>,
+    ) {
+        let prompt = retry.unwrap_or_else(|| self.rounds[&conv.id].brief(agent.as_str()));
+        let mut scoped = conv.clone();
+        scoped.execution_mode = vh_core::ExecutionMode::ReadOnly;
+        self.steering.spawn_error = None;
+        self.launch_agent(&scoped, agent, &prompt, None, None, true);
+        if let Some(error) = self.steering.spawn_error.take()
+            && let Some(retry) = self.rounds.get_mut(&conv.id).unwrap().finish(
+                agent.as_str(),
+                vh_runtime::protocol::TaskStatus::FailedRetryable,
+                &error,
+            )
+        {
+            self.launch_specialist(conv, agent, Some(retry));
         }
     }
 
@@ -4571,6 +4667,12 @@ impl StudioApp {
             role.map_or_default(|r| r.skills.iter().map(|s| format_skill_uri(s)).collect());
         self.conv_reply_input
             .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        let link = vh_runtime::protocol::LinkedWorker::default();
+        self.steering
+            .workers
+            .entry(conv_id)
+            .or_default()
+            .push(link.clone());
         self.jobs.spawn_delegate_background_worker(
             self.vault.clone(),
             slug,
@@ -4581,6 +4683,7 @@ impl StudioApp {
             agent_md_path,
             skill_uris,
             raw,
+            link,
         );
         cx.notify();
     }
@@ -4589,10 +4692,15 @@ impl StudioApp {
         self.conv_active_run
             .get(conv_id)
             .and_then(|run_id| self.active_runs.get(run_id))
+            .or_else(|| {
+                self.active_runs
+                    .values()
+                    .find(|run| &run.conv_id == conv_id)
+            })
     }
 
     pub fn is_conv_running(&self, conv_id: &ConversationId) -> bool {
-        self.active_run_for_conv(conv_id).is_some()
+        self.steering.waiting.contains(conv_id) || self.active_run_for_conv(conv_id).is_some()
     }
 
     pub fn active_conv_run(&self) -> Option<&ActiveChatRun> {
@@ -4894,13 +5002,28 @@ impl StudioApp {
         }
 
         let ledger_path = self.vault.ledger_path();
+        let round = self.rounds.get(&conv.id);
+        let synthesis = round.is_some_and(|r| r.synthesizing);
+        let planning = !helper && round.is_some() && !synthesis;
+        // A resumed provider session retains its original permissions and prompt.
+        let isolate =
+            helper || (round.is_some() && conv.execution_mode != vh_core::ExecutionMode::ReadOnly);
+        let execution_mode = if planning {
+            vh_core::ExecutionMode::ReadOnly
+        } else {
+            conv.execution_mode
+        };
         let stored_session = Ledger::open(&ledger_path).ok().and_then(|ledger| {
             ledger
                 .get_conversation_session(&conv.id, agent_id, conv.engine)
                 .ok()
                 .flatten()
         });
-        let effective_session_id = stored_session.or(resume_session_id);
+        let effective_session_id = if isolate {
+            None
+        } else {
+            stored_session.or(resume_session_id)
+        };
 
         let conversation_history: Vec<HistoryTurn> = if effective_session_id.is_none() {
             Ledger::open(&ledger_path)
@@ -5059,21 +5182,24 @@ impl StudioApp {
         let ledger_opt = Ledger::open(&ledger_path).ok();
         let vh_bin = resolve_sibling_vh_bin();
         let sock = vh_mcp::socket_path_for_vault(self.vault.root());
-        let prepared = prepare_chat_turn(
-            ledger_opt.as_ref(),
-            &snapshot,
-            &PrepareChatTurnParams {
-                vault_root: self.vault.root(),
-                vh_bin: &vh_bin,
-                socket_path: Some(&sock),
-                project_slug: effective_slug.map(ProjectSlug::as_str),
-                engine: conv.engine,
-                role,
-                raw_user_text: user_turn,
-                library_action: pending_library_action,
-                settings: &self.chat_routing_settings,
-            },
-        );
+        let params = PrepareChatTurnParams {
+            vault_root: self.vault.root(),
+            vh_bin: &vh_bin,
+            socket_path: Some(&sock),
+            project_slug: effective_slug.map(ProjectSlug::as_str),
+            engine: conv.engine,
+            role,
+            raw_user_text: if helper || synthesis { "" } else { user_turn },
+            library_action: pending_library_action,
+            settings: &self.chat_routing_settings,
+        };
+        #[cfg(test)]
+        let route_input = params.raw_user_text.to_owned();
+        let mut prepared = prepare_chat_turn(ledger_opt.as_ref(), &snapshot, &params);
+        // Keep protocol payloads intact, outside the skill and route scanners.
+        if helper || synthesis {
+            user_turn.clone_into(&mut prepared.effective_user_turn);
+        }
 
         let built = build_prompt_for_prepared_turn(
             &PromptInput {
@@ -5083,7 +5209,7 @@ impl StudioApp {
                 live_state_block: prepared.prompt_parts.live_state_block.clone(),
                 role_name,
                 role_contract,
-                execution_mode: conv.execution_mode,
+                execution_mode,
                 untrusted_blocks: prepared.prompt_parts.untrusted_blocks.clone(),
                 conversation_history,
                 user_turn: prepared.effective_user_turn.clone(),
@@ -5098,7 +5224,7 @@ impl StudioApp {
         let mut req = attach_routing_to_run_request(
             RunRequest::from_built_prompt(
                 conv.engine,
-                conv.execution_mode,
+                execution_mode,
                 workdir,
                 &built,
                 conv.model.clone(),
@@ -5119,6 +5245,7 @@ impl StudioApp {
 
         #[cfg(test)]
         if let Some(requests) = &mut self.capture_requests {
+            self.route_inputs.push(route_input);
             requests.push(req);
             return;
         }
@@ -5138,7 +5265,7 @@ impl StudioApp {
             "conv={} agent={} mode={} skill={} routes={} turn={}",
             conv.id.as_str(),
             agent_id.as_str(),
-            conv.execution_mode.as_str(),
+            execution_mode.as_str(),
             skill_tag,
             route_count,
             derive_conv_title(&prepared.effective_user_turn)
@@ -5209,7 +5336,9 @@ impl StudioApp {
                     live_media_refs: Vec::new(),
                     input_tokens: 0,
                     output_tokens: 0,
+                    model: conv.model.clone(),
                     session_id: effective_session_id,
+                    discard_session: helper || (isolate && planning),
                     last_checkpoint_at: now,
                     active_tool_label: None,
                     last_output_at: now,
@@ -5227,9 +5356,14 @@ impl StudioApp {
                     "Engine runtime error ({}): {err}",
                     conv.engine.short_label()
                 );
+                if helper {
+                    self.steering.spawn_error = Some(err_msg.clone());
+                }
                 let _ = self.diagnostics.log_run_error(
                     &run_id_str,
                     conv.engine.as_str(),
+                    conv.model.as_deref(),
+                    effective_session_id.as_deref(),
                     &err_msg,
                     None,
                 );
@@ -5261,7 +5395,28 @@ impl StudioApp {
     }
 
     pub fn stop_run_for_conv(&mut self, conv_id: &ConversationId) {
+        self.queued_messages.remove(conv_id);
+        self.stop_current_turn(conv_id);
+    }
+
+    fn stop_current_turn(&mut self, conv_id: &ConversationId) {
+        self.steering.waiting.remove(conv_id);
         self.steering.abandon_pending(conv_id);
+        for worker in self.steering.workers.remove(conv_id).unwrap_or_default() {
+            worker.cancel();
+        }
+        self.steering.productions.retain(|slug, owner| {
+            if owner != conv_id {
+                return true;
+            }
+            if self.production_starting.contains(slug) {
+                self.steering.cancelled_starts.insert(slug.clone());
+            } else if let Some(handle) = self.production_handles.get(slug) {
+                handle.cancel();
+            }
+            false
+        });
+        self.rounds.remove(conv_id);
         self.steering.helpers.retain(|id| {
             self.active_runs.get(id).is_some_and(|r| &r.conv_id != conv_id)
         });
@@ -5280,6 +5435,28 @@ impl StudioApp {
             self.refresh_from_ledger();
             self.mirror_conversation_to_markdown(conv_id);
             self.show_notice("Stopped active agent run");
+        }
+    }
+
+    fn cancel_helpers_for_conv(&mut self, conv_id: &ConversationId) {
+        self.steering.waiting.remove(conv_id);
+        self.steering.abandon_pending(conv_id);
+        self.steering.helpers.retain(|id| {
+            self.active_runs.get(id).is_some_and(|r| &r.conv_id != conv_id)
+        });
+        self.steering.open.retain(|id| self.steering.helpers.contains(id));
+        let stopped = stop_run_in_pool(
+            &mut self.active_runs,
+            &mut self.conv_active_run,
+            &mut self.pending_team_queues,
+            &self.vault.ledger_path(),
+            &self.diagnostics,
+            conv_id,
+        );
+        self.sync_active_live_watchers();
+        if stopped {
+            self.refresh_from_ledger();
+            self.mirror_conversation_to_markdown(conv_id);
         }
     }
 
@@ -5573,6 +5750,15 @@ impl StudioApp {
             ledger_path: Some(ledger_path),
             vh_bin: Some(resolve_sibling_vh_bin()),
         };
+        self.steering.productions.remove(&slug);
+        if let Some(conv) = self.active_conversation_id.as_ref()
+            && self
+                .conversations
+                .iter()
+                .any(|c| &c.id == conv && c.project_slug.as_ref() == Some(&slug))
+        {
+            self.steering.productions.insert(slug.clone(), conv.clone());
+        }
         self.production_starting.insert(slug.clone());
         self.jobs.spawn_start_production(slug, cfg);
         self.show_notice("Starting the shots...");
@@ -5589,6 +5775,11 @@ impl StudioApp {
         result: Result<Box<vh_produce::ProductionHandle>, String>,
     ) {
         self.production_starting.remove(&slug);
+        if self.steering.cancelled_starts.remove(&slug)
+            && let Ok(handle) = &result
+        {
+            handle.cancel();
+        }
         match result {
             Ok(handle) => {
                 self.production_handles.insert(slug, *handle);
@@ -5664,6 +5855,7 @@ impl StudioApp {
 
     /// Opens the Final Check sheet and refreshes its scorecard and checker verdict.
     pub fn open_final_check(&mut self) {
+        self.stop_playback_streams();
         self.close_all_popovers();
         self.shell.details = None;
         self.final_check_open = true;
@@ -5788,14 +5980,18 @@ impl StudioApp {
         let Ok(mut ledger) = Ledger::open(&self.vault.ledger_path()) else {
             return;
         };
-        let msgs = ledger.list_messages(conv_id).unwrap_or_default();
+        let Ok(_msgs) = ledger.list_messages(conv_id) else {
+            self.show_notice("Could not read messages. Conversation kept.");
+            return;
+        };
+        let Ok(snapshot) = ledger.snapshot_conversation(conv_id) else {
+            self.show_notice("Could not read messages. Conversation kept.");
+            return;
+        };
         if ledger.delete_conversation(conv_id).is_ok() {
             self.conversations.retain(|c| &c.id != conv_id);
             self.delete_seq = self.delete_seq.wrapping_add(1);
-            self.pending_delete = Some(PendingDeleteConv {
-                conv,
-                messages: msgs,
-            });
+            self.pending_delete = Some(PendingDeleteConv { conv, snapshot });
             self.conv_attachments.remove(&Draft::Conversation(conv_id.clone()));
             self.conv_drafts.remove(conv_id);
             self.queued_messages.remove(conv_id);
@@ -5813,17 +6009,21 @@ impl StudioApp {
     }
 
     pub fn undo_delete_conversation(&mut self) {
-        if let Some(pending) = self.pending_delete.take()
-            && let Ok(mut ledger) = Ledger::open(&self.vault.ledger_path())
-            && ledger
-                .restore_conversation(&pending.conv, &pending.messages)
-                .is_ok()
+        let Some(pending) = &self.pending_delete else {
+            return;
+        };
+        if Ledger::open(&self.vault.ledger_path())
+            .and_then(|mut db| db.restore_conversation_snapshot(&pending.snapshot))
+            .is_err()
         {
-            drop(ledger);
-            self.refresh_from_ledger();
-            self.mirror_conversation_to_markdown(&pending.conv.id);
-            self.show_notice("Restored conversation");
+            self.show_notice("Could not restore conversation. Try Undo again.");
+            return;
         }
+        let id = pending.conv.id.clone();
+        self.pending_delete = None;
+        self.refresh_from_ledger();
+        self.mirror_conversation_to_markdown(&id);
+        self.show_notice("Restored conversation");
     }
 
     pub fn fork_conversation(&mut self, conv_id: &ConversationId, cx: &mut Context<Self>) {
@@ -6261,7 +6461,12 @@ impl StudioApp {
             self.stop_playback_streams();
         } else {
             let total = self.effective_total_duration_ms();
-            if self.playhead_ms >= total.saturating_sub(60) {
+            let end_ms = self.range_end_ms.unwrap_or(total).min(total);
+            if self.range_start_ms.is_some_and(|start| start >= end_ms) {
+                self.stop_playback_streams();
+                return;
+            }
+            if self.playhead_ms >= end_ms.saturating_sub(60) {
                 self.playhead_ms = self.range_start_ms.unwrap_or(0);
             }
             self.is_playing = true;
@@ -6648,7 +6853,34 @@ impl StudioApp {
         self.show_notice(format!("{summary} (rev {rev})"));
     }
 
+    pub(crate) fn scrub_slider(
+        &mut self,
+        id: &'static str,
+        start: bool,
+        set: impl FnOnce(&mut Self),
+    ) {
+        let Some(slug) = self.selected_slug.clone() else {
+            return;
+        };
+        let generation = self.timeline_history.generation;
+        let key = (id, slug, self.selected_timeline_clip_id.clone(), generation);
+        if !start && self.slider_drag.as_ref() != Some(&key) {
+            return;
+        }
+        self.coalesce_slider_move = !start;
+        set(self);
+        self.coalesce_slider_move = false;
+        if generation != self.timeline_history.generation {
+            self.slider_drag = Some((id, key.1, key.2, self.timeline_history.generation));
+        }
+    }
+
+    pub(crate) fn end_slider_drag(&mut self) {
+        self.slider_drag = None;
+    }
+
     fn timeline_apply_local_ops(&mut self, summary: &str, ops: &[TimelineOp]) {
+        self.end_slider_drag();
         if self.timeline_blocked {
             return;
         }
@@ -6682,7 +6914,21 @@ impl StudioApp {
                 _ => {}
             }
         }
-        match self.timeline_history.apply_ops("Human", summary, ops) {
+        let history = &mut self.timeline_history;
+        let result = if self.coalesce_slider_move {
+            // Validate with the same ops, keeping the first revision and stacks for
+            // journal replay. Each saved value still needs a fresh generation.
+            let mut scratch = TimelineHistory::new(history.current.timeline.clone());
+            scratch.apply_ops("Human", summary, ops).map(|_| {
+                scratch.current.revision = history.current.revision;
+                history.current = scratch.current;
+                history.generation = history.generation.saturating_add(1);
+                history.current.revision
+            })
+        } else {
+            history.apply_ops("Human", summary, ops)
+        };
+        match result {
             Ok(rev) => self.finish_edit(&slug, summary, rev, track_state_only),
             Err(e) => {
                 crate::views::timeline_view::sync_ui_track_flags_from_timeline(
@@ -6787,6 +7033,7 @@ impl StudioApp {
     }
 
     pub fn timeline_undo(&mut self) {
+        self.end_slider_drag();
         if self.timeline_blocked {
             return;
         }
@@ -6816,6 +7063,7 @@ impl StudioApp {
     }
 
     pub fn timeline_redo(&mut self) {
+        self.end_slider_drag();
         if self.timeline_blocked {
             return;
         }
@@ -6936,6 +7184,8 @@ impl StudioApp {
         self.agent_touched_clips.remove(&clip_id);
         self.selected_timeline_clip_id = Some(clip_id.clone());
         self.active_trim = Some(ActiveTrimDrag {
+            total_duration_ms: self.effective_total_duration_ms(),
+            original_duration_ms: self.duration_ms,
             clip_id,
             edge,
             start_x,
@@ -6954,7 +7204,7 @@ impl StudioApp {
         };
         let b = self.timeline_bounds.get();
         let w = f32::from(b.size.width).max(1.0);
-        let total_ms = self.effective_total_duration_ms();
+        let total_ms = drag.total_duration_ms;
         let delta_ms = (((cursor_x - drag.start_x) / w) * (total_ms as f32)).round() as i64;
         let tl = &self.timeline_history.current.timeline;
         let Some(mut base_clip) = tl
@@ -7019,6 +7269,7 @@ impl StudioApp {
             clip_mut.source_in_ms = drag.orig_in_ms;
             clip_mut.source_out_ms = drag.orig_out_ms;
         }
+        self.duration_ms = drag.original_duration_ms;
         if drag.preview_in_ms != drag.orig_in_ms || drag.preview_out_ms != drag.orig_out_ms {
             self.timeline_apply_local_ops(
                 "Trimmed clip edge",
@@ -8850,11 +9101,12 @@ impl StudioApp {
         let work = self.vault.project_dir(&slug).join("work");
         // Avoid waiting behind an active writer on the UI thread. Publication
         // takes its own exclusive lock after staging the complete set.
-        if let Ok(dir) = std::fs::File::open(&work)
-            && dir.try_lock().is_err()
-        {
-            self.show_notice("Transcript busy. Try exporting captions again.");
-            return;
+        if let Ok(dir) = std::fs::File::open(&work) {
+            if dir.try_lock().is_err() {
+                self.show_notice("Transcript busy. Try exporting captions again.");
+                return;
+            }
+            let _ = dir.unlock();
         }
         let mut words = self.transcript_words.clone();
         let fixes = apply_mishear_dictionary(&mut words);
@@ -9331,7 +9583,9 @@ impl StudioApp {
             return;
         }
 
-        let in_review = !self.final_check_open
+        let in_review = !self.export_modal_open
+            && !self.sidebar.archive_open
+            && !self.final_check_open
             && self.film_tab == FilmTab::Review
             && (self.active_section == NavSection::Studio
                 || (self.active_section == NavSection::Conversation && self.split_studio_open));
@@ -9717,12 +9971,15 @@ impl StudioApp {
             let total_ms = self.effective_total_duration_ms();
             let next = self.playhead_ms.saturating_add(step_ms);
 
-            if next >= total_ms {
-                if self.loop_playback {
+            let end_ms = self.range_end_ms.unwrap_or(total_ms).min(total_ms);
+            if self.range_start_ms.is_some_and(|start| start >= end_ms) {
+                self.stop_playback_streams();
+            } else if next >= end_ms {
+                if self.loop_playback && end_ms > 0 {
                     self.playhead_ms = self.range_start_ms.unwrap_or(0);
                     self.start_playback_streams();
                 } else {
-                    self.playhead_ms = total_ms;
+                    self.playhead_ms = end_ms;
                     self.stop_playback_streams();
                 }
             } else {
@@ -9945,30 +10202,63 @@ impl StudioApp {
                 }
             }
         }
-        if !completed_turns.is_empty() {
+        if !completed_turns.is_empty()
+            || (!self.steering.waiting.is_empty()
+                && self.steering.helpers.len() < Self::helper_limit())
+        {
             self.refresh_from_ledger();
             let mut finished = HashSet::new();
             // A helper can finish in the same tick. Resolve the lead before any handoff.
             completed_turns.sort_by_key(|turn| self.steering.helpers.contains(&turn.run_id));
+            let mut ready = Vec::new();
             for turn in completed_turns {
                 let conv_id = turn.conv_id;
                 self.steering.open.remove(&turn.run_id);
                 let helper = self.steering.helpers.remove(&turn.run_id);
-                if turn.status != MessageStatus::Completed {
-                    if helper {
-                        if !turn.cancelled {
-                            self.steering.failures.insert(turn.message_id);
-                        }
-                    } else {
-                        // A surviving helper must not advance a failed lead's queue.
-                        self.pending_team_queues.remove(&conv_id);
-                        self.conv_round_leads.remove(&conv_id);
-                    }
+                if helper && !turn.cancelled && turn.status != MessageStatus::Completed {
+                    self.steering.failures.insert(turn.message_id.clone());
                 }
-                if !helper && let Some((_, lead_body)) = self.conv_round_leads.get_mut(&conv_id)
-                    && lead_body.is_empty()
-                {
-                    lead_body.clone_from(&turn.saved_body);
+                if helper && let Some(round) = self.rounds.get_mut(&conv_id) {
+                    use vh_runtime::protocol::TaskStatus;
+                    let status = if turn.cancelled {
+                        TaskStatus::Cancelled
+                    } else if turn.timed_out {
+                        TaskStatus::TimedOut
+                    } else if turn.status == MessageStatus::Completed {
+                        TaskStatus::Ok
+                    } else {
+                        TaskStatus::FailedRetryable
+                    };
+                    if let Some(prompt) = round.finish(
+                        turn.agent_id.as_str(),
+                        status,
+                        turn.error.as_deref().unwrap_or(&turn.saved_body),
+                    ) && let Some(conv) =
+                        self.conversations.iter().find(|c| c.id == conv_id).cloned()
+                    {
+                        self.launch_specialist(&conv, &turn.agent_id, Some(prompt));
+                    }
+                } else if !helper {
+                    if let Some(round) = self.rounds.get_mut(&conv_id) {
+                        if round.synthesizing {
+                            self.rounds.remove(&conv_id);
+                            self.pending_team_queues.remove(&conv_id);
+                        } else if turn.status != MessageStatus::Completed {
+                            self.rounds.remove(&conv_id);
+                            self.pending_team_queues.remove(&conv_id);
+                            self.cancel_helpers_for_conv(&conv_id);
+                        } else {
+                            round.lead_done = true;
+                        }
+                    } else if turn.status != MessageStatus::Completed {
+                        self.pending_team_queues.remove(&conv_id);
+                    }
+                    if let Some((_, body)) = self.conv_round_leads.get_mut(&conv_id) {
+                        body.push_str(turn.agent_id.as_str());
+                        body.push_str(": ");
+                        body.push_str(&turn.saved_body);
+                        body.push('\n');
+                    }
                 }
                 if !helper && self.active_conversation_id.as_ref() == Some(&conv_id)
                     && self.last_round_lead_body.is_empty()
@@ -9976,7 +10266,48 @@ impl StudioApp {
                     self.last_round_lead_body.clone_from(&turn.saved_body);
                 }
 
-                if self.is_conv_running(&conv_id) || !finished.insert(conv_id.clone()) {
+                if finished.insert(conv_id.clone()) {
+                    ready.push(conv_id);
+                }
+            }
+            ready.extend(
+                self.steering
+                    .waiting
+                    .drain()
+                    .filter(|id| finished.insert(id.clone())),
+            );
+            'advance: for conv_id in ready {
+                if self.rounds.contains_key(&conv_id)
+                    && let Some(conv) = self.conversations.iter().find(|c| c.id == conv_id).cloned()
+                {
+                    // Fill every free slot, even while the lead or another helper runs.
+                    while let Some(queue) = self.pending_team_queues.get_mut(&conv_id) {
+                        if self.steering.helpers.len() >= Self::helper_limit() {
+                            self.steering.waiting.insert(conv_id);
+                            continue 'advance;
+                        }
+                        let next = queue.pop_front();
+                        if queue.is_empty() {
+                            self.pending_team_queues.remove(&conv_id);
+                        }
+                        if let Some(agent) = next {
+                            self.launch_specialist(&conv, &agent, None);
+                        }
+                    }
+                    if self.is_conv_running(&conv_id) {
+                        continue;
+                    }
+                    let round = self.rounds.get_mut(&conv_id).unwrap();
+                    let lead = AgentId::new(&round.lead);
+                    if let Some(prompt) = round.synthesis(&self.conv_round_leads[&conv_id].1) {
+                        self.launch_native_chat_run_for_agent(&conv, &lead, &prompt, None, None);
+                        if self.is_conv_running(&conv_id) {
+                            continue;
+                        }
+                        self.rounds.remove(&conv_id);
+                    }
+                }
+                if self.is_conv_running(&conv_id) {
                     continue;
                 }
                 let next_agent = self
@@ -10085,7 +10416,7 @@ impl StudioApp {
                         "Captions exported with {applied_fixes} corrections"
                     ));
                 }
-                BackgroundJobEvent::Failed { label, .. } => {
+                BackgroundJobEvent::Failed { label, error } => {
                     // Only fixed operation names may cross the log boundary.
                     let operation = if label.starts_with("Import ")
                         || label.starts_with("Copy recording into ")
@@ -10099,11 +10430,29 @@ impl StudioApp {
                         "job"
                     };
                     vh_core::failure::record(self.vault.root(), "app", operation, None);
-                    self.show_notice(match operation {
+                    let summary = match operation {
                         "import" => "Could not import the recording",
                         "transcribe" => "Could not transcribe this recording",
                         _ => "Could not finish this task",
-                    });
+                    };
+                    let reason = redact_host_paths(&error)
+                        .split_whitespace()
+                        .map(|word| {
+                            if word.contains(['/', '\\']) {
+                                "<local>"
+                            } else {
+                                word
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if reason.is_empty() {
+                        self.show_notice(summary);
+                    } else {
+                        let short: String = reason.chars().take(120).collect();
+                        // The status bar strips details after a colon in failure notices.
+                        self.show_notice(format!("{summary}. {short}"));
+                    }
                 }
                 BackgroundJobEvent::ExportFailed { slug, error, .. } => {
                     vh_core::failure::record(self.vault.root(), "app", "export", None);
@@ -11196,6 +11545,8 @@ impl Drop for StudioApp {
                 let _ = self.diagnostics.log_run_cancel(
                     &run.run_id.to_string(),
                     run.engine.as_str(),
+                    run.model.as_deref(),
+                    run.session_id.as_deref(),
                     "application shutdown",
                 );
                 if let Some(ref mut l) = ledger {
@@ -11503,6 +11854,9 @@ fn mirror_conversation_to_markdown_file(
 }
 
 struct CompletedConvTurn {
+    agent_id: AgentId,
+    error: Option<String>,
+    timed_out: bool,
     cancelled: bool,
     run_id: u64,
     message_id: MessageId,
@@ -11572,12 +11926,23 @@ fn stop_run_in_pool(
         .filter_map(|(id, run)| (&run.conv_id == conv_id).then_some(*id))
         .collect();
     let stopped = !ids.is_empty();
+    vh_runtime::protocol::ControlSignal::Cancel {
+        parent_turn_id: conv_id.to_string(),
+        reason: "user stopped conversation".into(),
+    }
+    .send(ids.iter().map(|id| {
+        let r = &active_runs[id];
+        (r.agent_id.to_string(), &r.handle)
+    }));
     for id in ids {
-        let Some(run) = active_runs.remove(&id) else { continue };
-        run.handle.cancel();
+        let Some(run) = active_runs.remove(&id) else {
+            continue;
+        };
         let _ = diagnostics.log_run_cancel(
             &run.run_id.to_string(),
             run.engine.as_str(),
+            run.model.as_deref(),
+            run.session_id.as_deref(),
             "user cancelled active run",
         );
         if let Ok(mut ledger) = Ledger::open(ledger_path) {
@@ -11674,12 +12039,33 @@ fn drain_active_runs_tick(
     let mut dirty = false;
     let mut session_updates: Vec<(ConversationId, AgentId, EngineKind, String)> = Vec::new();
     let mut checkpoint_run_ids: Vec<u64> = Vec::new();
+    let mut errors = HashMap::new();
+    let mut expired = HashSet::new();
+    let limit = vh_runtime::protocol::timeout_secs();
     let mut finished_runs: Vec<(u64, MessageStatus, Option<u64>)> = Vec::new();
 
     for run_id in run_ids {
         let Some(run) = active_runs.get_mut(&run_id) else {
             continue;
         };
+        let hard_limit = limit.saturating_mul(4);
+        let hard_timeout = run.started_at.elapsed().as_secs() >= hard_limit;
+        if !run.handle.is_cancelled()
+            && (hard_timeout || run.last_output_at.elapsed().as_secs() >= limit)
+        {
+            run.handle.cancel();
+            let error = if hard_timeout {
+                format!("Task timed out after {hard_limit} seconds")
+            } else {
+                format!("Task timed out after {limit} seconds without output")
+            };
+            run.streamed_text.clone_from(&error);
+            errors.insert(run_id, error);
+            expired.insert(run_id);
+            finished_runs.push((run_id, MessageStatus::Failed, None));
+            dirty = true;
+            continue;
+        }
         let mut saw_finished = false;
 
         for _ in 0..MAX_EVENTS_PER_RUN_PER_TICK {
@@ -11689,18 +12075,23 @@ fn drain_active_runs_tick(
                     run.last_output_at = Instant::now();
                     match ev {
                         StreamEvent::SessionStarted(sid) => {
-                            let _ = diagnostics.log_run_session(
-                                &run.run_id.to_string(),
-                                run.engine.as_str(),
-                                &sid,
-                            );
-                            run.session_id = Some(sid.clone());
-                            session_updates.push((
-                                run.conv_id.clone(),
-                                run.agent_id.clone(),
-                                run.engine,
-                                sid,
-                            ));
+                            if !run.discard_session
+                                && run.session_id.as_deref() != Some(sid.as_str())
+                            {
+                                let _ = diagnostics.log_run_session(
+                                    &run.run_id.to_string(),
+                                    run.engine.as_str(),
+                                    run.model.as_deref(),
+                                    &sid,
+                                );
+                                run.session_id = Some(sid.clone());
+                                session_updates.push((
+                                    run.conv_id.clone(),
+                                    run.agent_id.clone(),
+                                    run.engine,
+                                    sid,
+                                ));
+                            }
                         }
                         StreamEvent::TextDelta(chunk) => {
                             run.streamed_text.push_str(&chunk);
@@ -11773,6 +12164,8 @@ fn drain_active_runs_tick(
                                 let _ = diagnostics.log_run_complete(
                                     &run.run_id.to_string(),
                                     run.engine.as_str(),
+                                    run.model.as_deref(),
+                                    run.session_id.as_deref(),
                                     effective_duration_ms,
                                     run.input_tokens,
                                     run.output_tokens,
@@ -11784,9 +12177,12 @@ fn drain_active_runs_tick(
                                 let _ = diagnostics.log_run_error(
                                     &run.run_id.to_string(),
                                     run.engine.as_str(),
+                                    run.model.as_deref(),
+                                    run.session_id.as_deref(),
                                     &err_msg,
                                     Some(exit_code),
                                 );
+                                errors.insert(run_id, err_msg.clone());
                                 if run.streamed_text.trim().is_empty() {
                                     run.streamed_text = err_msg;
                                 } else if !err_msg.trim().is_empty() {
@@ -11822,9 +12218,12 @@ fn drain_active_runs_tick(
                             MessageStatus::Interrupted,
                         )
                     };
+                    errors.insert(run_id, detail.to_owned());
                     let _ = diagnostics.log_run_disconnect(
                         &run.run_id.to_string(),
                         run.engine.as_str(),
+                        run.model.as_deref(),
+                        run.session_id.as_deref(),
                         detail,
                     );
                     finished_runs.push((run_id, final_status, None));
@@ -11893,7 +12292,10 @@ fn drain_active_runs_tick(
                 mirror_conversation_with_ledger(vault_root, l, &run.conv_id, still_streaming);
             }
             completed_turns.push(CompletedConvTurn {
-                cancelled: run.handle.is_cancelled(),
+                agent_id: run.agent_id,
+                error: errors.remove(&run_id),
+                timed_out: expired.contains(&run_id),
+                cancelled: run.handle.is_cancelled() && !expired.contains(&run_id),
                 run_id,
                 message_id: run.message_id,
                 conv_id: run.conv_id,
@@ -13318,8 +13720,30 @@ pub fn derive_conv_title(raw: &str) -> String {
         kept_tokens.push(token);
     }
 
-    let candidate = if !kept_tokens.is_empty() {
-        kept_tokens.join(" ")
+    let word = |token: &str| {
+        token.trim_matches([',', '.', '!', '?', ':']).to_ascii_lowercase()
+    };
+    let original_len = kept_tokens.len();
+    kept_tokens.retain(|token| !matches!(word(token).as_str(), "uh" | "um"));
+    let mut words = kept_tokens.as_slice();
+    while let Some(first) = words.first() {
+        let second = words.get(1).map(|s| word(s));
+        let count = match word(first).as_str() {
+            "hey" | "hi" | "hello" | "please" => 1,
+            "can" | "could" | "would" if second.as_deref() == Some("you") => 2,
+            "help" if second.as_deref() == Some("me") => 2,
+            "create" | "make" if second.as_deref() == Some("for")
+                && words.get(2).is_some_and(|s| word(s) == "me") => 3,
+            _ => break,
+        };
+        words = &words[count..];
+    }
+    let candidate = if !words.is_empty() {
+        let mut title = words.join(" ");
+        if words.len() != original_len && let Some(first) = title.chars().next() {
+            title.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
+        }
+        title
     } else if let (Some(skill), Some(base)) = (&fallback_skill, &fallback_basename) {
         format!("{skill}: {base}")
     } else if let Some(base) = fallback_basename {
@@ -13925,7 +14349,9 @@ mod wave0_5_tests {
                 live_media_refs: Vec::new(),
                 input_tokens: 10,
                 output_tokens: 20,
+                model: None,
                 session_id: None,
+                discard_session: false,
                 last_checkpoint_at: now,
                 active_tool_label: None,
                 last_output_at: now,
@@ -13953,7 +14379,9 @@ mod wave0_5_tests {
                 live_media_refs: Vec::new(),
                 input_tokens: 15,
                 output_tokens: 25,
+                model: None,
                 session_id: None,
+                discard_session: false,
                 last_checkpoint_at: now,
                 active_tool_label: None,
                 last_output_at: now,
@@ -14018,6 +14446,9 @@ mod wave0_5_tests {
             .send(StreamEvent::SessionStarted("sess-abc".to_owned()))
             .expect("send session");
         tx_partial
+            .send(StreamEvent::SessionStarted("sess-abc".into()))
+            .unwrap();
+        tx_partial
             .send(StreamEvent::TextDelta(
                 "Recovered partial output".to_owned(),
             ))
@@ -14072,7 +14503,9 @@ mod wave0_5_tests {
                 live_media_refs: Vec::new(),
                 input_tokens: 0,
                 output_tokens: 0,
+                model: Some("test-model".into()),
                 session_id: None,
+                discard_session: false,
                 last_checkpoint_at: now,
                 active_tool_label: None,
                 last_output_at: now,
@@ -14100,7 +14533,9 @@ mod wave0_5_tests {
                 live_media_refs: Vec::new(),
                 input_tokens: 0,
                 output_tokens: 0,
+                model: None,
                 session_id: None,
+                discard_session: false,
                 last_checkpoint_at: now,
                 active_tool_label: None,
                 last_output_at: now,
@@ -14182,6 +14617,13 @@ mod wave0_5_tests {
             .into_iter()
             .map(|line| serde_json::from_str::<DiagnosticsEntry>(&line).expect("parse jsonl"))
             .collect();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|e| e.event == "run.session" && e.run_id == "1")
+                .count(),
+            1
+        );
         assert!(
             entries
                 .iter()
@@ -14200,7 +14642,9 @@ mod wave0_5_tests {
         assert!(
             entries
                 .iter()
-                .any(|e| e.event == "run.disconnect" && e.run_id == "1")
+                .any(|e| e.event == "run.disconnect" && e.run_id == "1"
+                    && e.model.as_deref() == Some("test-model")
+                    && e.session_id.as_deref() == Some("sess-abc"))
         );
         assert!(
             entries
@@ -14453,7 +14897,9 @@ mod wave0_5_tests {
                 live_media_refs: Vec::new(),
                 input_tokens: 0,
                 output_tokens: 0,
+                model: None,
                 session_id: None,
+                discard_session: false,
                 last_checkpoint_at: now,
                 active_tool_label: None,
                 last_output_at: now,
@@ -18330,7 +18776,9 @@ mod work_safety_tests {
             live_media_refs: Vec::new(),
             input_tokens: 0,
             output_tokens: 0,
+            model: None,
             session_id: None,
+            discard_session: false,
             last_checkpoint_at: now,
             active_tool_label: None,
             last_output_at: now
@@ -19571,6 +20019,115 @@ mod work_safety_tests {
             is_held: false,
             prefer_character_input: false,
         }
+    }
+
+    #[gpui::test]
+    fn regression_logs_notice(cx: &mut gpui::TestAppContext) {
+        let (view, win, _vault, tmp) = open_app(cx);
+        view.update_in(win, |app, _, _| {
+            app.active_section = super::NavSection::Studio;
+            app.film_tab = super::FilmTab::Review;
+            app.jobs.inject(crate::jobs::BackgroundJobEvent::Failed {
+                label: "Parakeet GPU transcript for demo".into(),
+                error: "No speech detected in /home/private/file.wav".into(),
+            });
+            app.tick_background();
+            let notice = app.status_notice.as_deref().unwrap();
+            assert!(
+                notice.contains("No speech detected") && !notice.contains("private"),
+                "{notice}"
+            );
+        });
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[gpui::test]
+    fn regression_logs_modal(cx: &mut gpui::TestAppContext) {
+        let (view, win, _vault, tmp) = open_app(cx);
+        view.update_in(win, |app, window, cx| {
+            app.active_section = super::NavSection::Studio;
+            app.film_tab = super::FilmTab::Review;
+            window.blur(cx);
+            let clip = vh_timeline::VideoTrackClip::new("test.mp4".into(), "test".into(), 4000);
+            app.selected_timeline_clip_id = Some(clip.clip_id.clone());
+            app.timeline_history.current.timeline.video_clips = vec![clip];
+            app.playhead_ms = 1000;
+            for export in [true, false] {
+                app.export_modal_open = export;
+                app.sidebar.archive_open = !export;
+                for k in ["f", "space", "s", "backspace", "delete", "ctrl-z"] {
+                    app.handle_global_key(&key(k), window, cx);
+                    assert!(!app.fullscreen_preview && !app.is_playing);
+                    assert_eq!(app.timeline_history.current.timeline.video_clips.len(), 1);
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[gpui::test]
+    fn regression_logs_leave(cx: &mut gpui::TestAppContext) {
+        let (view, win, _vault, tmp) = open_app(cx);
+        view.update_in(win, |app, window, cx| {
+            for path in 0..4 {
+                app.active_section = super::NavSection::Studio;
+                app.film_tab = super::FilmTab::Review;
+                app.is_playing = true;
+                match path {
+                    0 => crate::places::open_place(app, super::NavSection::Projects),
+                    1 => crate::places::OlderScreen::AiTeam.open(app, window, cx),
+                    2 => app.enter_studio_workbench(Some(super::FilmTab::Media)),
+                    _ => app.open_final_check(),
+                }
+                assert!(!app.is_playing, "path {path}");
+            }
+        });
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[gpui::test]
+    fn regression_logs_trim(cx: &mut gpui::TestAppContext) {
+        let (view, win, _vault, tmp) = open_app(cx);
+        view.update_in(win, |app, _, _| {
+            app.active_section = super::NavSection::Studio;
+            app.film_tab = super::FilmTab::Review;
+            let clip = vh_timeline::VideoTrackClip::new("test.mp4".into(), "test".into(), 4000);
+            let id = clip.clip_id.clone();
+            app.timeline_history.current.timeline.video_clips = vec![clip];
+            app.duration_ms = 6000;
+            let w = f32::from(app.timeline_bounds.get().size.width).max(1.);
+            app.start_clip_trim(id, super::TrimEdge::Right, 0.);
+            app.update_clip_trim(-0.2 * w, true);
+            let first = app.active_trim.as_ref().unwrap().preview_out_ms;
+            assert!(first < 4000);
+            app.update_clip_trim(-0.2 * w, true);
+            assert_eq!(app.active_trim.as_ref().unwrap().preview_out_ms, first);
+            app.update_clip_trim(0., true);
+            app.commit_clip_trim();
+            assert_eq!(app.duration_ms, 6000);
+        });
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[gpui::test]
+    fn regression_logs_out(cx: &mut gpui::TestAppContext) {
+        let (view, win, _vault, tmp) = open_app(cx);
+        view.update_in(win, |app, _, _| {
+            app.active_section = super::NavSection::Studio;
+            app.film_tab = super::FilmTab::Review;
+            app.duration_ms = 4000;
+            app.range_end_ms = Some(1000);
+            app.range_start_ms = Some(250);
+            for looping in [false, true] {
+                app.loop_playback = looping;
+                app.playhead_ms = 999;
+                app.is_playing = true;
+                app.tick_background();
+                assert_eq!(app.playhead_ms, if looping { 250 } else { 1000 });
+                assert_eq!(app.is_playing, looping);
+            }
+        });
+        let _ = std::fs::remove_dir_all(tmp);
     }
 
     #[gpui::test]

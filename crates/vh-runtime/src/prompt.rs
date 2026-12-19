@@ -475,13 +475,13 @@ fn execution_mode_guidance(mode: ExecutionMode) -> &'static str {
 fn engine_style_note(engine: EngineKind) -> &'static str {
     match engine {
         EngineKind::Agy => {
-            "Lead with the direct outcome and cite exact file paths, artifact hashes, and command outputs. Keep responses concise and free of em or en dashes."
+            "Lead with the direct outcome and cite exact file paths, artifact hashes, and command outputs. Keep responses concise and free of em or en dashes. This lets the next specialist reproduce your checks."
         }
         EngineKind::Claude => {
-            "Use tools directly when needed, verify claims against observed outputs, and report exact paths and artifact hashes concisely without em or en dashes."
+            "Use tools directly when needed, verify claims against observed outputs, and report exact paths and artifact hashes concisely without em or en dashes. This lets the next specialist reproduce your checks."
         }
         EngineKind::Codex => {
-            "Inspect before editing, run targeted local verification, and return concise status with exact paths and observed results without em or en dashes."
+            "Inspect before editing, run targeted local verification, and return concise status with exact paths and observed results without em or en dashes. This lets the next specialist reproduce your checks."
         }
     }
 }

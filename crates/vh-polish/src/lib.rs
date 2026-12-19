@@ -322,18 +322,21 @@ pub fn detect_speech_bounds(path: &Path, pad_sec: f64) -> Result<(f64, Option<f6
         }
         if let Some(pos) = line.find("silence_end:") {
             let num = line[pos + 12..].split_whitespace().next().unwrap_or("");
-            if let Ok(v) = num.parse::<f64>()
-                && leading_silence
-                && first_silence_end.is_none()
-            {
-                first_silence_end = Some(v);
+            if let Ok(v) = num.parse::<f64>() {
+                if leading_silence && first_silence_end.is_none() {
+                    first_silence_end = Some(v);
+                }
+                // FFmpeg also emits silence_end at EOF. Allow timestamp rounding.
+                if v < dur - 0.05 {
+                    last_silence_start = None;
+                }
             }
         }
     }
 
     let start = first_silence_end.map_or(0.0, |s| (s - pad_sec).max(0.0));
     let end = last_silence_start.and_then(|ls| {
-        if dur > 0.0 && (dur - ls) <= 3.0 && ls > start + 0.5 {
+        if ls < dur && ls > start + 0.5 {
             Some((ls + pad_sec).min(dur))
         } else {
             None
@@ -1134,4 +1137,39 @@ mod tests {
         assert_ne!(hash.short_hex(), "");
         assert!(dest.as_path().is_file());
     }
+}
+
+#[test]
+fn regression_final_speech_and_long_silence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wav = tmp.path().join("tone.wav");
+    let bounds = |interval: &str| {
+        assert!(
+            Command::new("ffmpeg")
+                .stdin(Stdio::null())
+                .args([
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=duration=10",
+                    "-af",
+                    &format!("volume=0:enable='between(t,{interval})'")
+                ])
+                .arg(&wav)
+                .status()
+                .unwrap()
+                .success()
+        );
+        detect_speech_bounds(&wav, 0.3).unwrap()
+    };
+    let pause = bounds("7.8,8.3");
+    let tail = bounds("5,10");
+    assert!(
+        pause == (0.0, None) && tail.1.is_some_and(|s| (s - 5.3).abs() < 0.03),
+        "{pause:?} {tail:?}"
+    );
 }

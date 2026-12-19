@@ -2,6 +2,14 @@
 
 Start with the editor. Add an assistant if you want chat or agent runs. Local speech recognition is an optional download. You can [export captions from timed words](#word-timestamps) without it.
 
+## Upgrading from 0.1.0 to 0.1.1
+
+1. Close Clipnic and stop any running CLI and MCP processes.
+2. Back up `studio-vault/_system/ledger.sqlite` from your current vault before opening it with 0.1.1.
+3. Upgrade `clipnic`, `clipnic-mcp` and `clipnic-app` together before restarting.
+
+Running `clipnic project archive` moves the project folder from `Projects/Active/` to `Projects/Archived/`. In 0.1.1, it also marks the project archived in SQLite and prints the new folder path to stderr when it moves the folder. To restore a CLI-archived project in the desktop app, move the folder back to `Projects/Active/` first.
+
 ## Linux packages
 
 Use the line for your distribution on an up-to-date x86-64 desktop. These are package lists for the linked package managers. They have not been tested on fresh systems. The Ubuntu list follows the [Linux CI job](../.github/workflows/ci.yml).

@@ -315,6 +315,10 @@ pub fn render_worker_brief(spec: &WorkerBriefSpec) -> String {
         out.push('\n');
     }
     let _ = writeln!(out, "</untrusted_data>");
+    let _ = writeln!(
+        out,
+        "Verify the assigned work and return a clipnic.a2a.v1 report with summary, artifacts, checks (commands and observed results), dissent and exact errors. Identify anything unverified."
+    );
     let _ = writeln!(out, "</worker_brief>");
     out
 }
@@ -1093,6 +1097,11 @@ mod tests {
         };
 
         let rendered = render_worker_brief(&spec);
+        assert!(
+            rendered.contains("clipnic.a2a.v1")
+                && rendered.contains("Verify")
+                && rendered.contains("dissent")
+        );
         assert!(rendered.contains("Rune (Media Engineer)"));
         assert!(rendered.contains("/studio-vault/agents/rune/AGENT.md"));
         assert!(rendered.contains("/studio-vault"));

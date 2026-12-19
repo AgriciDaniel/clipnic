@@ -963,7 +963,7 @@ pub fn public_tool_definitions() -> Vec<Value> {
                     "author": { "type": "string", "minLength": 1, "maxLength": 128 },
                     "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
                     "ops": { "type": "array", "maxItems": 200, "items": timeline_op_item_schema() },
-                    "accepted_indices": { "type": "array", "maxItems": 200, "items": { "type": "integer" } },
+                    "accepted_indices": { "type": "array", "maxItems": 200, "items": { "type": "integer", "minimum": 0 } },
                     "expected_generation": {"type":"integer","minimum":0},
                     "expected_revision": { "type": "integer", "minimum": 0, "maximum": 10000000 }
                 }
@@ -1391,7 +1391,10 @@ pub fn validate_tool_args(schema: &Value, arguments: &Value) -> Result<(), ToolR
                                         && max_l.is_none_or(|m| len <= m)
                                 })
                             }),
-                            "integer" => arr.iter().all(|v| v.as_i64().is_some()),
+                            "integer" => {
+                                let min = items_spec.get("minimum").and_then(Value::as_i64);
+                                arr.iter().all(|v| v.as_i64().is_some_and(|n| min.is_none_or(|m| n >= m)))
+                            }
                             "boolean" => arr.iter().all(Value::is_boolean),
                             "object" => arr.iter().all(Value::is_object),
                             _ => true,
@@ -1420,7 +1423,22 @@ pub fn call_tool(
 ) -> Result<Value, ToolRpcError> {
     let result = dispatch_tool(name, arguments, state);
     if !result.as_ref().is_ok_and(|value| value["isError"] != true) {
-        vh_core::failure::record(state.vault.root(), "mcp", "tool", None);
+        let operation = match name {
+            "studio_status" => "studio_status",
+            "studio_route_capability" => "studio_route_capability",
+            "studio_brain_query" => "studio_brain_query",
+            "studio_project" => "studio_project",
+            "studio_timeline" => "studio_timeline",
+            "studio_timeline_suggest" => "studio_timeline_suggest",
+            "studio_look_at_shot" => "studio_look_at_shot",
+            "studio_media_tool" => "studio_media_tool",
+            "studio_quality_gate" => "studio_quality_gate",
+            "studio_approval" => "studio_approval",
+            "studio_task" => "studio_task",
+            "studio_chat" => "studio_chat",
+            _ => "tool",
+        };
+        vh_core::failure::record(state.vault.root(), "mcp", operation, None);
     }
     result
 }
@@ -1478,16 +1496,28 @@ fn dispatch_tool(
     })))
 }
 
+pub(super) fn notify_task(state: &McpServerState, task: &vh_ledger::McpTaskRecord) {
+    let _ = push_ipc_best_effort(
+        state,
+        IpcRequest::TaskEvent {
+            task_id: task.task_id.clone(),
+            status: task.status.as_str().to_owned(),
+            step: task.current_step.clone(),
+            degraded: false,
+        },
+    );
+}
+
+fn call_studio(state: &McpServerState, req: IpcRequest) -> vh_core::IpcResponse {
+    if state.bus.is_some() || !state.sock_path.exists() {
+        handle_request_with_bus(&state.vault, req, state.bus.as_ref())
+    } else {
+        call_or_fallback(&state.sock_path, &state.vault, req)
+    }
+}
+
 fn push_ipc_best_effort(state: &McpServerState, req: IpcRequest) -> bool {
-    if state.sock_path.exists() {
-        let resp = call_or_fallback(&state.sock_path, &state.vault, req);
-        return resp.ok;
-    }
-    if let Some(ref bus) = state.bus {
-        let resp = handle_request_with_bus(&state.vault, req, Some(bus));
-        return resp.ok;
-    }
-    false
+    push_ipc_best_effort_parts(&state.sock_path, &state.vault, state.bus.as_ref(), req)
 }
 
 fn tool_studio_status(args: &Map<String, Value>, state: &McpServerState) -> Value {
@@ -2043,13 +2073,12 @@ fn tool_studio_project(args: &Map<String, Value>, state: &McpServerState) -> Val
             let Ok(scenes) = serde_json::from_value::<Vec<vh_core::SceneCard>>(scenes_val) else {
                 return tool_err(&json!({ "error": "invalid_scenes" }));
             };
-            let resp = handle_request_with_bus(
-                &state.vault,
+            let resp = call_studio(
+                state,
                 IpcRequest::HubPlan {
                     project_slug: slug,
                     scenes,
                 },
-                state.bus.as_ref(),
             );
             if resp.ok {
                 let mut payload = resp.payload;
@@ -2362,13 +2391,18 @@ fn timeline_guard(args: &Map<String, Value>) -> crate::TimelineGuard {
         generation: args.get("expected_generation").and_then(Value::as_u64),
     }
 }
-fn timeline_save_error(error: &vh_timeline::TimelineError) -> Value {
+fn timeline_conflict_result(action: &str, mut conflict: Value) -> Value {
+    conflict["action"] = json!(action);
+    tool_ok(conflict)
+}
+
+fn timeline_save_error(action: &str, error: &vh_timeline::TimelineError) -> Value {
     if let vh_timeline::TimelineError::Conflict {
         revision,
         generation,
     } = error
     {
-        tool_ok(crate::timeline_conflict(*revision, *generation))
+        timeline_conflict_result(action, crate::timeline_conflict(*revision, *generation))
     } else {
         tool_err(&json!({"error":"timeline_save_failed"}))
     }
@@ -2483,13 +2517,13 @@ fn tool_studio_timeline(args: &Map<String, Value>, state: &McpServerState) -> Va
                 return tool_err(&json!({ "error": "timeline_load_failed" }));
             };
             if let Some(conflict) = timeline_guard(args).conflict(&hist) {
-                return tool_ok(conflict);
+                return timeline_conflict_result("redo", conflict);
             }
             let redone = hist.redo().is_some();
             let revision = hist.current.revision;
             if redone {
                 if let Err(error) = hist.save_atomic(&proj_dir) {
-                    return timeline_save_error(&error);
+                    return timeline_save_error("redo", &error);
                 }
                 if let Some(ref bus) = state.bus {
                     bus.publish(StudioEvent::TimelineUpdated {
@@ -2683,7 +2717,7 @@ fn tool_studio_timeline_apply_cuts(
         return tool_err(&json!({ "error": "timeline_load_failed" }));
     };
     if let Some(conflict) = timeline_guard(args).conflict(&hist) {
-        return tool_ok(conflict);
+        return timeline_conflict_result("apply_cuts", conflict);
     }
     let actor = args
         .get("actor")
@@ -2705,7 +2739,7 @@ fn tool_studio_timeline_apply_cuts(
     let mut ipc_pushed = false;
     if changed {
         if let Err(error) = hist.save_atomic(&proj_dir) {
-            return timeline_save_error(&error);
+            return timeline_save_error("apply_cuts", &error);
         }
         let revision = hist.current.revision;
         if let Some(ref bus) = state.bus {
@@ -2863,23 +2897,23 @@ fn tool_studio_timeline_suggest(args: &Map<String, Value>, state: &McpServerStat
                 return tool_err(&json!({ "error": "timeline_load_failed" }));
             };
             if let Some(conflict) = timeline_guard(args).conflict(&hist) {
-                return tool_ok(conflict);
+                return timeline_conflict_result("apply", conflict);
             }
-            let accepted_indices: Option<Vec<usize>> = args
-                .get("accepted_indices")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_u64)
-                        .filter_map(|v| usize::try_from(v).ok())
-                        .collect()
-                });
+            let accepted_indices = match args.get("accepted_indices") {
+                Some(indices) => {
+                    let Ok(parsed) = serde_json::from_value::<Vec<usize>>(indices.clone()) else {
+                        return tool_err(&json!({ "error": "invalid_accepted_indices" }));
+                    };
+                    Some(parsed)
+                }
+                None => None,
+            };
             let Ok(revision) = hist.apply_suggestion_batch(&batch, accepted_indices.as_deref())
             else {
                 return tool_err(&json!({ "error": "apply_suggestion_failed" }));
             };
             if let Err(error) = hist.save_atomic(&proj_dir) {
-                return timeline_save_error(&error);
+                return timeline_save_error("apply", &error);
             }
             if let Some(ref bus) = state.bus {
                 bus.publish(StudioEvent::TimelineUpdated {
@@ -3316,6 +3350,16 @@ fn push_ipc_best_effort_parts(
     req: IpcRequest,
 ) -> bool {
     if sock_path.exists() {
+        #[cfg(unix)]
+        return crate::send_notification(
+            sock_path,
+            &crate::IpcEnvelope {
+                schema_version: crate::IPC_SCHEMA_VERSION,
+                request: req,
+            },
+        )
+        .is_some_and(|response| response.ok);
+        #[cfg(not(unix))]
         return call_or_fallback(sock_path, vault, req).ok;
     }
     if let Some(event_bus) = bus {
@@ -3997,6 +4041,7 @@ fn require_run_code_approval(
     subcommand: Option<&str>,
     args: &Map<String, Value>,
     state: &McpServerState,
+    ledger: &mut Ledger,
 ) -> Result<(), Value> {
     let runs_code = matches!(
         (action, subcommand),
@@ -4007,12 +4052,9 @@ fn require_run_code_approval(
     }
     let slug = parse_slug_field(args, state)?;
     let rel_raw = args.get("rel_path").and_then(Value::as_str).unwrap_or("");
-    let rel = resolve_safe_rel_path(rel_raw, false).map_err(|e| tool_err(&json!({ "error": e })))?;
-    let target = format!(
-        "{action}:{}:{}",
-        subcommand.unwrap_or_default(),
-        rel.to_string_lossy().replace('\\', "/")
-    );
+    let (_, rel) = confine_existing_project_entry(&state.vault.project_dir(&slug), rel_raw, false)
+        .map_err(|e| tool_err(&json!({ "error": e })))?;
+    let target = format!("{action}:{}:{rel}", subcommand.unwrap_or_default());
     let refused = tool_err(&json!({
         "error": "human_approval_required",
         "action_class": ActionClass::RunCode.as_str(),
@@ -4023,9 +4065,6 @@ fn require_run_code_approval(
     }));
     let Some(approval_id) = args.get("approval_id").and_then(Value::as_str) else {
         return Err(refused);
-    };
-    let Ok(mut ledger) = Ledger::open(&state.vault.ledger_path()) else {
-        return Err(tool_err(&json!({ "error": "ledger_unavailable" })));
     };
     ledger
         .authorize_and_consume(
@@ -4047,6 +4086,7 @@ fn enqueue_media_task(
     let workspace_slug = args
         .get("project_slug")
         .and_then(Value::as_str)
+        .or_else(|| state.default_project.as_ref().map(ProjectSlug::as_str))
         .unwrap_or("studio");
     let explicit_key = args
         .get("idempotency_key")
@@ -4059,9 +4099,14 @@ fn enqueue_media_task(
     // Idempotent re-queries of an existing idempotency_key return the existing task
     // without reserving a new concurrency slot or spawning a duplicate worker.
     if let Some(ref key) = explicit_key
-        && let Ok(existing_tasks) = ledger.list_tasks(Some(workspace_slug), None, 200)
-        && let Some(existing) = existing_tasks.into_iter().find(|t| t.idempotency_key == *key)
+        && let Some(existing) = match ledger.get_task_by_idempotency_key(key) {
+            Ok(task) => task,
+            Err(_) => return tool_err(&json!({"error":"ledger_unavailable"})),
+        }
     {
+        if existing.workspace_slug != workspace_slug || existing.kind != format!("media.{action}") {
+            return tool_err(&json!({"error":"idempotency_key_conflict"}));
+        }
         let mut payload = json!({
             "action": action,
             "ok": true,
@@ -4099,18 +4144,20 @@ fn enqueue_media_task(
         current_step,
         ttl_ms: 3_600_000,
     };
+    if params.idempotency_key.trim().is_empty() || workspace_slug.trim().is_empty() {
+        return tool_err(&json!({ "error": "task_create_failed" }));
+    }
+    if let Err(refused) = require_run_code_approval(action, subcommand, args, state, &mut ledger) {
+        return refused;
+    }
     let Ok((task, created)) = ledger.create_or_get_task(&params) else {
         return tool_err(&json!({ "error": "task_create_failed" }));
     };
-    let _ = push_ipc_best_effort(
-        state,
-        IpcRequest::TaskEvent {
-            task_id: task.task_id.clone(),
-            status: task.status.as_str().to_owned(),
-            step: task.current_step.clone(),
-            degraded: false,
-        },
-    );
+    // Another caller may have claimed the key after the initial lookup.
+    if task.workspace_slug != params.workspace_slug || task.kind != params.kind {
+        return tool_err(&json!({"error":"idempotency_key_conflict"}));
+    }
+    notify_task(state, &task);
 
     if created {
         let task_id_bg = task.task_id.clone();
@@ -6301,9 +6348,6 @@ fn tool_studio_media_tool(args: &Map<String, Value>, state: &McpServerState) -> 
         }
         "earshot" | "open_archive_search" | "fframes" | "remotion" | "polish" | "render" => {
             let sub = args.get("subcommand").and_then(Value::as_str);
-            if let Err(refused) = require_run_code_approval(action, sub, args, state) {
-                return refused;
-            }
             enqueue_media_task(action, sub, args, state)
         }
         _ => tool_err(&json!({ "error": "unsupported_action" })),
@@ -6612,14 +6656,13 @@ fn tool_studio_quality_gate(args: &Map<String, Value>, state: &McpServerState) -
                     .map(ToOwned::to_owned),
                 evaluated_at: Timestamp::now().to_string(),
             };
-            let resp = handle_request_with_bus(
-                &state.vault,
+            let resp = call_studio(
+                state,
                 IpcRequest::SubmitCriticVerdict {
                     project_slug: slug,
                     artifact_sha256: sha,
                     verdict,
                 },
-                state.bus.as_ref(),
             );
             if resp.ok {
                 let mut payload = resp.payload;
@@ -6779,12 +6822,7 @@ fn tool_studio_approval(args: &Map<String, Value>, state: &McpServerState) -> Va
             };
 
             // Refresh an open Clipnic window so the person sees the new request.
-            if let Some(ref bus) = state.bus {
-                bus.publish(StudioEvent::ApprovalDecided {
-                    project_slug: slug.clone(),
-                    approval_id: apr.approval_id.clone(),
-                });
-            }
+            crate::notify_approval(state, &slug, &apr.approval_id);
 
             // H1: never hand the caller a token it could submit itself. A person approves or
             // denies in the Clipnic window; the caller polls with action=list.
@@ -6832,12 +6870,7 @@ fn tool_studio_approval(args: &Map<String, Value>, state: &McpServerState) -> Va
             {
                 return tool_err(&json!({ "error": "decide_approval_failed" }));
             }
-            if let Some(ref bus) = state.bus {
-                bus.publish(StudioEvent::ApprovalDecided {
-                    project_slug: slug.clone(),
-                    approval_id: approval_id.to_owned(),
-                });
-            }
+            crate::notify_approval(state, &slug, approval_id);
             tool_ok(json!({
                 "action": action,
                 "ok": true,
@@ -6942,11 +6975,14 @@ fn tool_studio_task(args: &Map<String, Value>, state: &McpServerState) -> Value 
                 return tool_err(&json!({ "error": "ledger_unavailable" }));
             };
             match ledger.cancel_task(task_id, reason) {
-                Ok(task) => tool_ok(json!({
-                    "action": "cancel",
-                    "ok": true,
-                    "task": task,
-                })),
+                Ok(task) => {
+                    notify_task(state, &task);
+                    tool_ok(json!({
+                        "action": action,
+                        "ok": true,
+                        "task": task,
+                    }))
+                }
                 Err(vh_ledger::LedgerError::TaskNotFound(_)) => {
                     tool_err(&json!({ "error": "task_not_found" }))
                 }
@@ -6965,11 +7001,14 @@ fn tool_studio_task(args: &Map<String, Value>, state: &McpServerState) -> Value 
                 return tool_err(&json!({ "error": "ledger_unavailable" }));
             };
             match ledger.resume_task(task_id, next_step) {
-                Ok(task) => tool_ok(json!({
-                    "action": "resume",
-                    "ok": true,
-                    "task": task,
-                })),
+                Ok(task) => {
+                    notify_task(state, &task);
+                    tool_ok(json!({
+                        "action": action,
+                        "ok": true,
+                        "task": task,
+                    }))
+                }
                 Err(vh_ledger::LedgerError::TaskNotFound(_)) => {
                     tool_err(&json!({ "error": "task_not_found" }))
                 }
@@ -6991,12 +7030,17 @@ fn tool_studio_task(args: &Map<String, Value>, state: &McpServerState) -> Value 
             };
             let until = args.get("until").and_then(Value::as_str).unwrap_or("done");
             let requested_s = args.get("timeout_s").and_then(Value::as_u64).unwrap_or(5);
-            let (effective_timeout_s, provider_cap_s) = clamp_wait_timeout_s(requested_s);
+            let (clamped_s, provider_cap_s) = clamp_wait_timeout_s(requested_s);
             let max_wait_ms = args.get("timeout_ms").and_then(Value::as_u64).map_or_else(
-                || effective_timeout_s.saturating_mul(1_000),
+                || clamped_s.saturating_mul(1_000),
                 |ms| ms.min(provider_cap_s.saturating_mul(1_000)),
             );
 
+            let effective_timeout_s = if max_wait_ms.is_multiple_of(1_000) {
+                json!(max_wait_ms / 1_000)
+            } else {
+                json!(Duration::from_millis(max_wait_ms).as_secs_f64())
+            };
             let mut last_seq = state.bus.as_ref().map(StudioEventBus::current_seq);
             let Ok(Some(initial)) = ledger.get_task(task_id) else {
                 return tool_err(&json!({ "error": "task_not_found" }));
@@ -7142,24 +7186,22 @@ fn tool_studio_chat(args: &Map<String, Value>, state: &McpServerState) -> Value 
                         .map(ToOwned::to_owned)
                         .collect()
                 });
-            let Ok(mut ledger) = Ledger::open(&state.vault.ledger_path()) else {
-                return tool_err(&json!({ "error": "ledger_unavailable" }));
-            };
-            match ledger.ask_question(&slug, question, &options, &ClientRequestId::generate()) {
-                Ok(rec) => {
-                    if let Some(ref bus) = state.bus {
-                        bus.publish(StudioEvent::QuestionAsked {
-                            project_slug: slug,
-                            question_id: rec.question_id.clone(),
-                        });
-                    }
-                    tool_ok(json!({
-                        "action": "ask_user",
-                        "ok": true,
-                        "question": rec,
-                    }))
-                }
-                Err(_) => tool_err(&json!({ "error": "ask_user_failed" })),
+            let resp = call_studio(
+                state,
+                IpcRequest::HubAsk {
+                    project_slug: slug,
+                    question: question.to_owned(),
+                    options,
+                },
+            );
+            if resp.ok {
+                tool_ok(json!({
+                    "action": "ask_user",
+                    "ok": true,
+                    "question": resp.payload["question"],
+                }))
+            } else {
+                tool_err(&json!({ "error": "ask_user_failed" }))
             }
         }
         "wait_answer" => {
@@ -7228,6 +7270,13 @@ fn tool_studio_chat(args: &Map<String, Value>, state: &McpServerState) -> Value 
             let Some(body) = args.get("body").and_then(Value::as_str) else {
                 return tool_err(&json!({ "error": "missing_body" }));
             };
+            let project_slug = match args.get("project_slug") {
+                Some(raw) => match raw.as_str().and_then(|s| ProjectSlug::parse(s).ok()) {
+                    Some(slug) => Some(slug),
+                    None => return tool_err(&json!({ "error": "invalid_project_slug" })),
+                },
+                None => None,
+            };
             let Ok(mut ledger) = Ledger::open(&state.vault.ledger_path()) else {
                 return tool_err(&json!({ "error": "ledger_unavailable" }));
             };
@@ -7245,10 +7294,6 @@ fn tool_studio_chat(args: &Map<String, Value>, state: &McpServerState) -> Value 
                 };
                 cid
             } else {
-                let project_slug = args
-                    .get("project_slug")
-                    .and_then(Value::as_str)
-                    .and_then(|s| ProjectSlug::parse(s).ok());
                 let title = args
                     .get("title")
                     .and_then(Value::as_str)
@@ -8082,6 +8127,75 @@ mod tests {
     }
 
     #[test]
+    fn council_task_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = McpServerState::new_for_vault(StudioVault::new(tmp.path()));
+        let mut ledger = Ledger::open(&state.vault.ledger_path()).unwrap();
+        for i in 0..201 {
+            ledger
+                .create_or_get_task(&CreateTaskParams {
+                    idempotency_key: i.to_string(),
+                    workspace_slug: "demo".into(),
+                    kind: "media.export".into(),
+                    current_step: "queued".into(),
+                    ttl_ms: 3600000,
+                })
+                .unwrap();
+        }
+        let recent = ledger.list_tasks(Some("demo"), None, 200).unwrap();
+        let missing = (0..201)
+            .map(|i| i.to_string())
+            .find(|key| !recent.iter().any(|task| &task.idempotency_key == key))
+            .unwrap();
+        state.active_media_tasks.store(
+            MAX_CONCURRENT_MEDIA_TASKS,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        for (slug, action, key) in [
+            ("demo", "export", missing.as_str()),
+            ("other", "export", "200"),
+            ("demo", "render", "200"),
+        ] {
+            let args = json!({"project_slug":slug,"idempotency_key":key});
+            let out = enqueue_media_task(action, None, args.as_object().unwrap(), &state);
+            if action == "export" && slug == "demo" {
+                assert_eq!(out["structuredContent"]["created"], false, "{out}");
+            } else {
+                assert!(
+                    out.to_string().contains("idempotency_key_conflict"),
+                    "{out}"
+                );
+            }
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn council_silent_peer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let peer = std::thread::spawn(move || {
+            let _connection = listener.accept().unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+        let start = std::time::Instant::now();
+        push_ipc_best_effort_parts(
+            &path,
+            &StudioVault::new(tmp.path()),
+            None,
+            IpcRequest::TaskEvent {
+                task_id: "id".into(),
+                status: "queued".into(),
+                step: "step".into(),
+                degraded: false,
+            },
+        );
+        let elapsed = start.elapsed();
+        peer.join().unwrap();
+        eprintln!("Silent peer returned after {elapsed:?}");
+        assert!(elapsed.as_secs_f64() < 1.5, "{elapsed:?}");
+    }
+    #[test]
     fn disk_regression_request_log() {
         let tmp = tempfile::tempdir().unwrap();
         let state = McpServerState::new_for_vault(StudioVault::new(tmp.path()));
@@ -8093,10 +8207,11 @@ mod tests {
         let log = std::fs::read_to_string(tmp.path().join("_system/logs/failures.jsonl")).unwrap();
         assert!(!log.contains("private"));
         assert_eq!(log.lines().count(), 2);
-        for line in log.lines() {
+        for (line, operation) in log.lines().zip(["tool", "studio_timeline"]) {
             let entry: Value = serde_json::from_str(line).unwrap();
             assert_eq!(entry["source"], "mcp");
-            assert_eq!(entry["operation"], "tool");
+            assert_eq!(entry["operation"], operation);
+            assert_eq!(entry.as_object().unwrap().len(), 4);
         }
     }
 
@@ -8208,6 +8323,7 @@ mod tests {
         )
         .expect("stale");
         assert_eq!(conflict["structuredContent"]["error"], json!("revision_conflict"));
+        assert_eq!(conflict["structuredContent"]["action"], "apply_cuts");
 
         let no_media = call_tool(
             "studio_media_tool",

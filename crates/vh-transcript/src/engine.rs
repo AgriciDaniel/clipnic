@@ -147,8 +147,7 @@ pub fn install(progress: impl Fn(&str)) -> io::Result<()> {
     let root = directory()?;
     let parent = root.parent().unwrap();
     fs::create_dir_all(parent)?;
-    let lock = fs::File::open(parent)?;
-    lock.try_lock()?;
+    let _lock = vh_core::fs::FileLock::try_acquire(fs::File::open(parent)?)?;
     if !root.try_exists()? {
         fs::create_dir(&root)?;
         fs::write(root.join(".clipnic"), OWNER)?;
@@ -216,8 +215,7 @@ pub fn uninstall() -> io::Result<()> {
     if !root.try_exists()? {
         return Ok(());
     }
-    let lock = fs::File::open(root.parent().unwrap())?;
-    lock.try_lock()?;
+    let _lock = vh_core::fs::FileLock::try_acquire(fs::File::open(root.parent().unwrap())?)?;
     if !owned(&root) {
         return Err(io::Error::other("Unmanaged transcription directory"));
     }

@@ -377,31 +377,39 @@ fn extract_poster_frames_bounded(
             break;
         };
 
-        let mut completed = false;
-        while Instant::now() < deadline {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    completed = status.success();
-                    break;
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-                Err(_) => break,
-            }
-        }
-        if completed {
+        if wait_for_poster(&mut child, deadline, vh_core::proc::kill_process_group_and_child) {
             if is_safe_regular_image_file(&out_path) {
                 written.push(out_path);
             }
-        } else {
-            vh_core::proc::kill_process_group_and_child(&mut child);
-            let _ = child.wait();
-            if Instant::now() >= deadline {
-                break;
-            }
+        } else if Instant::now() >= deadline {
+            break;
         }
     }
 
     written
+}
+
+fn wait_for_poster(
+    child: &mut std::process::Child,
+    deadline: std::time::Instant,
+    terminate: impl FnOnce(&mut std::process::Child),
+) -> bool {
+    use std::time::{Duration, Instant};
+
+    loop {
+        match child.try_wait() {
+            // try_wait has reaped the leader even when ffmpeg failed.
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() >= deadline => {
+                terminate(child);
+                let _ = child.wait();
+                return false;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted && Instant::now() < deadline => {}
+            Err(_) => return false,
+        }
+    }
 }
 
 fn load_project_poster_frames_bg(project_dir: &Path) -> ProjectPosterData {
@@ -933,6 +941,19 @@ pub fn render_projects_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[::core::prelude::v1::test]
+    fn council_failed_poster_is_reaped() {
+        use std::time::{Duration, Instant};
+        let mut child = std::process::Command::new("false").spawn().unwrap();
+        let mut signaled = false;
+        let success = super::wait_for_poster(&mut child, Instant::now() + Duration::from_secs(3), |_| {
+            signaled = true;
+        });
+        assert!(!success);
+        assert!(!signaled, "signaled reaped poster child");
+    }
 
     #[::core::prelude::v1::test]
     fn scrub_frame_index_maps_zero_one_and_six_frames() {

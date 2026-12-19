@@ -370,7 +370,11 @@ fn live_lock_holder(work_dir: &Path) -> Option<u32> {
     // A shared lock is refused only while a production holds its exclusive lock.
     match try_flock(&file, libc::LOCK_SH) {
         Ok(false) => Some(lock_holder(&path).unwrap_or(0)),
-        _ => None,
+        Ok(true) => {
+            let _ = file.unlock();
+            None
+        }
+        Err(_) => None,
     }
 }
 
@@ -444,8 +448,11 @@ impl LockGuard {
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        // Clear the pid while still holding the lock; closing the file releases it.
+        // Clear the pid while still holding the lock, then explicitly unlock so a
+        // fork-inherited descriptor cannot keep the lock alive until exec.
         let _ = self.file.set_len(0);
+        #[cfg(unix)]
+        let _ = self.file.unlock();
     }
 }
 
@@ -534,15 +541,40 @@ impl Ctx {
         self.storyboard.shots.iter().find(|s| s.shot_id == id)
     }
 
+    fn verifier_request(&self, prompt: String, env: impl Fn(&str) -> Option<String>) -> RunRequest {
+        let engine = env("CLIPNIC_VERIFIER_ENGINE")
+            .as_deref()
+            .and_then(EngineKind::parse)
+            .unwrap_or(self.cfg.engine);
+        let model = env("CLIPNIC_VERIFIER_MODEL")
+            .filter(|m| !m.trim().is_empty())
+            .or_else(|| {
+                (engine == self.cfg.engine)
+                    .then(|| self.cfg.model.clone())
+                    .flatten()
+            });
+        self.request_for(prompt, ExecutionMode::ReadOnly, engine, model)
+    }
+
     fn run_request(&self, prompt: String, mode: ExecutionMode) -> RunRequest {
+        self.request_for(prompt, mode, self.cfg.engine, self.cfg.model.clone())
+    }
+
+    fn request_for(
+        &self,
+        prompt: String,
+        mode: ExecutionMode,
+        engine: EngineKind,
+        model: Option<String>,
+    ) -> RunRequest {
         let cfg = &self.cfg;
         RunRequest {
-            engine: cfg.engine,
+            engine,
             execution_mode: mode,
             working_dir: cfg.project_dir.clone(),
-            system_prompt: String::new(),
+            system_prompt: prompt::RULES.to_owned(),
             prompt,
-            model: cfg.model.clone(),
+            model,
             reasoning_effort: ReasoningEffort::Medium,
             session_id: None,
             allowed_tools: Vec::new(),
@@ -551,7 +583,7 @@ impl Ctx {
                 &cfg.vault_root,
                 Some(&cfg.slug),
                 None,
-                cfg.engine,
+                engine,
             ),
             prepend_path: cfg
                 .vh_bin
@@ -2311,6 +2343,42 @@ fn run_final_check(
         Stop::Failed(format!("final check: {msg}"))
     };
 
+    let production = ctx.shared.snapshot();
+    let mut shots = Vec::new();
+    for shot in &ctx.storyboard.shots {
+        let id = &shot.shot_id;
+        let Some(unit) = production.unit(id) else {
+            continue;
+        };
+        for output in unit.output.iter().chain(&unit.overlay) {
+            let decodes = confine_agent_path(&ctx.cfg.project_dir, &unit_dir_rel(id), output)
+                .is_ok_and(|path| {
+                    vh_media::verify_full_decode_cancelable(&path, &|| ctx.cancel_requested())
+                        .is_ok()
+                });
+            if ctx.cancel_requested() {
+                finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::Cancelled, None);
+                return Err(Stop::Cancelled);
+            }
+            if !decodes {
+                shots.push(ShotFix {
+                    shot_id: id.clone(),
+                    fix: "Re-render the shot and verify that its media decodes completely."
+                        .to_owned(),
+                });
+                break;
+            }
+        }
+    }
+    if !shots.is_empty() {
+        let report = CheckReport {
+            verdict: "revise".to_owned(),
+            summary: "Shot media failed to decode.".to_owned(),
+            shots,
+        };
+        return finish_review(ctx, plated, run, report, None);
+    }
+
     let CheckInputs {
         sheets,
         dark_openings,
@@ -2368,13 +2436,11 @@ fn run_final_check(
     ctx.shared.unit(CHECK_UNIT_ID, |u| {
         u.last_step = Some("starting engine".to_owned());
     });
-    let handle = match ctx
-        .runner
-        .spawn(&ctx.run_request(prompt, ExecutionMode::ReadOnly))
-    {
+    let request = ctx.verifier_request(prompt, |key| std::env::var(key).ok());
+    let handle = match ctx.runner.spawn(&request) {
         Ok(h) => h,
         Err(e) => {
-            let msg = format!("could not start {}: {e}", ctx.cfg.engine.as_str());
+            let msg = format!("could not start {}: {e}", request.engine.as_str());
             run.outcome = UnitState::EnvBroken;
             run.error = Some(msg.clone());
             finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::EnvBroken, None);
@@ -2509,6 +2575,21 @@ mod tests {
         assert_eq!(live_lock_holder(tmp.path()), None);
         let taken = LockGuard::acquire(tmp.path()).expect("stale lock taken over");
         drop(taken);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lock_releases_even_with_inherited_descriptor() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let first = LockGuard::acquire(tmp.path()).expect("first lock");
+        let inherited = first.file.try_clone().expect("clone lock descriptor");
+        drop(first);
+        assert_eq!(
+            live_lock_holder(tmp.path()),
+            None,
+            "explicit unlock must release flock even while a cloned descriptor stays open"
+        );
+        drop(inherited);
     }
 
     fn write_live_record(dir: &Path, pid: u32, ticks: Option<u64>) {
@@ -2763,6 +2844,59 @@ mod tests {
         ctx.storyboard.shots[1].transition_in = Some("dissolve".to_owned());
         ctx.storyboard.shots[1].transition_ms = Some(400);
         assert_eq!(planned(&ctx), ["shot-02", SOUND_UNIT_ID]);
+    }
+
+    #[test]
+    fn wave4_verifier_overrides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = fixture(tmp.path());
+        for engine in [EngineKind::Claude, EngineKind::Codex, EngineKind::Agy] {
+            let req = ctx.verifier_request(String::new(), |key| match key {
+                "CLIPNIC_VERIFIER_ENGINE" => Some(engine.as_str().to_owned()),
+                "CLIPNIC_VERIFIER_MODEL" => Some("judge".to_owned()),
+                _ => None,
+            });
+            assert_eq!(req.engine, engine);
+            assert_eq!(req.model.as_deref(), Some("judge"));
+        }
+    }
+
+    #[test]
+    fn wave4_decode_before_verifier() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = fixture(tmp.path());
+        for id in ["shot-01", "shot-02"] {
+            let dir = unit_dir_rel(id);
+            fs::create_dir_all(tmp.path().join(&dir)).unwrap();
+            let path = format!("{dir}/clip.mp4");
+            fs::write(tmp.path().join(&path), b"broken").unwrap();
+            ctx.shared.unit(id, |u| {
+                u.state = UnitState::Ok;
+                u.output = Some(path);
+            });
+        }
+        let plated = Plated {
+            duration_ms: 0,
+            history: TimelineHistory::new(vh_timeline::ProjectTimeline::default()),
+            prior_timeline: None,
+            out_abs: tmp.path().join("fake"),
+            out_rel: "fake".to_owned(),
+            sha: sha256_hex(b"cut"),
+            beats: vec![],
+        };
+        let report = run_final_check(&ctx, 1, &plated, |_, _, _| {
+            panic!("entered verifier preparation")
+        })
+        .unwrap();
+        assert_eq!(report.verdict, "revise");
+        assert_eq!(
+            revision_fixes(&report).into_keys().collect::<Vec<_>>(),
+            ["shot-01", "shot-02"]
+        );
+        assert_eq!(
+            validate_review(&ctx, &serde_json::to_string(&report).unwrap()),
+            report
+        );
     }
 
     #[test]

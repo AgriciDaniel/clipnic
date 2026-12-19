@@ -65,7 +65,7 @@ pub fn render_export_modal(
         .id("export-modal-card")
         .w(px(480.))
         .max_h_full()
-        .overflow_y_scroll()
+        .overflow_hidden()
         .p(px(GAP_SECTION))
         .bg(p.frame)
         .occlude()
@@ -75,7 +75,7 @@ pub fn render_export_modal(
         .gap(px(GAP_GROUP))
         .text_size(px(TEXT_BODY))
         .text_color(p.text)
-        .child(header)
+        .child(header.flex_shrink_0())
         .child(export_body(app, p, cx));
     Some(
         div()
@@ -134,6 +134,7 @@ fn preset(width: u32, height: u32, last: Option<ExportPresetKind>) -> ExportPres
 
 impl StudioApp {
     pub fn open_export_modal(&mut self) {
+        self.stop_playback_streams();
         let tl = &self.timeline_history.current.timeline;
         let last = self
             .selected_slug
@@ -283,7 +284,14 @@ fn export_body(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> Div 
     let extra = MORE.iter().find(|c| c.0 == selected);
     let video = extra.is_none();
     let tl = &app.timeline_history.current.timeline;
-    body.child(choices(&VIDEO, selected, p, cx))
+    let count = tl.video_clips.len();
+    let noun = if count == 1 { "clip" } else { "clips" };
+    let dest = app
+        .selected_slug
+        .as_ref()
+        .map_or_else(String::new, |s| format!("{s}/"));
+    let options = body
+        .child(choices(&VIDEO, selected, p, cx))
         .when(video, |el| {
             el.child(row().px(px(8.)).child("Captions on the video").child(
                 pill_switch("exp-burn-caps-switch", app.export_burn_captions, p).on_click(
@@ -323,12 +331,6 @@ fn export_body(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> Div 
                 })),
         )
         .when(app.export_more, |el| {
-            let count = tl.video_clips.len();
-            let noun = if count == 1 { "clip" } else { "clips" };
-            let dest = app
-                .selected_slug
-                .as_ref()
-                .map_or_else(String::new, |s| format!("{s}/"));
             el.child(choices(&MORE, selected, p, cx))
                 .when(video, |el| {
                     el.child(
@@ -355,15 +357,6 @@ fn export_body(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> Div 
                             ),
                     )
                 })
-                .child(
-                    div()
-                        .text_size(px(TEXT_META))
-                        .text_color(p.text_secondary)
-                        .child(format!(
-                            "{count} {noun} · {} · Saves to {dest}deliverables/",
-                            format_ms(app.effective_total_duration_ms())
-                        )),
-                )
                 .child(
                     row()
                         .child(
@@ -392,18 +385,43 @@ fn export_body(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> Div 
                     .text_color(p.warning_text)
                     .child(format!("Export failed. {error}")),
             )
-        })
+        });
+    div()
+        .v_flex()
+        .min_h_0()
+        .gap(px(GAP_GROUP))
         .child(
             div()
-                .h_flex()
-                .justify_end()
+                .id("export-options")
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(options),
+        )
+        .child(
+            div()
+                .v_flex()
+                .flex_shrink_0()
+                .gap(px(GAP_GROUP))
                 .child(
-                    main("exp-start-render")
-                        .child("Export")
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.trigger_timeline_export();
-                            cx.notify();
-                        })),
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(p.text_secondary)
+                        .debug_selector(|| "cut-summary".into())
+                        .child(format!(
+                            "{count} {noun} · {} · Saves to {dest}deliverables/",
+                            format_ms(app.effective_total_duration_ms())
+                        )),
+                )
+                .child(
+                    div().h_flex().justify_end().child(
+                        main("exp-start-render")
+                            .debug_selector(|| "exp-start-render".into())
+                            .child("Export")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.trigger_timeline_export();
+                                cx.notify();
+                            })),
+                    ),
                 ),
         )
 }
