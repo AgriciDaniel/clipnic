@@ -235,7 +235,7 @@ fn build_studio_prompt_parts_with_reserve(
             let _ = writeln!(ctx, "Project directory: {clean_dir}");
         }
         ctx.push_str(
-            "To apply live non-destructive edits directly to this video timeline, use MCP tool `studio_timeline_apply_ops` (or `clipnic timeline` CLI) and summarize what changed; the user has 50-step instant Undo.",
+            "To apply live non-destructive edits directly to this video timeline, use MCP tool `studio_timeline` (or `clipnic timeline` CLI) and summarize what changed; the user has 50-step instant Undo.",
         );
         ctx
     });

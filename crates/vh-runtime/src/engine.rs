@@ -402,48 +402,125 @@ pub fn resolve_agy_model_and_effort(
     (None, Some(effort.as_str()))
 }
 
-/// Locates the local CLI executable for `engine` without invoking a shell.
-pub fn find_engine_binary(engine: EngineKind) -> Option<PathBuf> {
+fn engine_candidates(engine: EngineKind) -> Vec<PathBuf> {
     let (env_var, bin_name) = match engine {
         EngineKind::Claude => ("CLIPNIC_CLAUDE_BIN", "claude"),
         EngineKind::Codex => ("CLIPNIC_CODEX_BIN", "codex"),
         EngineKind::Agy => ("CLIPNIC_AGY_BIN", "agy"),
     };
-
-    if let Ok(explicit) = vh_core::compat::var(env_var) {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
-            return vh_core::proc::executable_file(&p).then_some(p);
-        }
+    if let Ok(explicit) = vh_core::compat::var(env_var)
+        && !explicit.trim().is_empty()
+    {
+        let p = PathBuf::from(explicit.trim());
+        return vh_core::proc::executable_file(&p)
+            .then_some(p)
+            .into_iter()
+            .collect();
     }
-
+    let mut dirs = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .unwrap_or_default();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        for rel in [".local/bin", ".npm-global/bin", ".cargo/bin"] {
-            let candidate = home.join(rel).join(bin_name);
-            if vh_core::proc::executable_file(&candidate) {
-                return Some(candidate);
+        let local = [".local/bin", ".npm-global/bin", ".cargo/bin"].map(|d| home.join(d));
+        if engine == EngineKind::Codex {
+            dirs.extend(local);
+        } else {
+            dirs.splice(0..0, local);
+        }
+    }
+    dirs.extend(["/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    dirs.into_iter()
+        .map(|dir| dir.join(bin_name))
+        .filter(|p| vh_core::proc::executable_file(p))
+        .collect()
+}
+
+// Only the background catalog refresh probes binaries. Never launch a process
+// from a render or installation check, or take an executable from disk cache.
+static CODEX_SELECTION: Mutex<Option<(Vec<PathBuf>, Option<PathBuf>)>> = Mutex::new(None);
+
+pub fn find_engine_binary(engine: EngineKind) -> Option<PathBuf> {
+    let paths = engine_candidates(engine);
+    if engine == EngineKind::Codex
+        && let Some((checked, selected)) = &*CODEX_SELECTION.lock().unwrap()
+        && checked == &paths
+    {
+        return selected.clone();
+    }
+    paths.into_iter().next()
+}
+
+fn codex_version(path: &Path, deadline: Instant) -> Option<(String, Vec<u64>)> {
+    let mut cmd = Command::new(path);
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = vh_core::proc::spawn_media_child(&mut cmd).ok()?;
+    // Read only after exit. Excess output filling the pipe hits the same deadline.
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            _ => {
+                vh_core::proc::kill_process_group_and_reap(&mut child);
+                return None;
             }
         }
     }
+    let out = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let bytes = vh_core::proc::drain_pipe_bounded(out, 512);
+        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    let output = rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()?;
+    output.split_whitespace().find_map(|raw| {
+        let token = raw.trim_start_matches('v').trim_end_matches([',', ';', ')']);
+        let parts = token
+            .split(['-', '+'])
+            .next()?
+            .split('.')
+            .map(str::parse)
+            .collect::<Result<Vec<u64>, _>>()
+            .ok()?;
+        (parts.len() >= 2).then(|| (token.to_owned(), parts))
+    })
+}
 
-    if let Some(path_os) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_os) {
-            let candidate = dir.join(bin_name);
-            if vh_core::proc::executable_file(&candidate) {
-                return Some(candidate);
-            }
+pub(crate) fn probe_codex() -> Option<(PathBuf, String)> {
+    let paths = engine_candidates(EngineKind::Codex);
+    let mut seen = std::collections::HashSet::new();
+    let mut best = None;
+    let mut highest = Vec::new();
+    let end = Instant::now() + Duration::from_secs(6);
+    for path in &paths {
+        let now = Instant::now();
+        if now >= end {
+            break;
+        }
+        if let Ok(target) = path.canonicalize()
+            && seen.insert(target)
+            && let Some((version, parts)) =
+                codex_version(path, end.min(now + Duration::from_secs(2)))
+            && parts > highest
+        {
+            highest = parts;
+            best = Some((path.clone(), version));
         }
     }
-
-    for standard_dir in ["/usr/local/bin", "/usr/bin"] {
-        let candidate = Path::new(standard_dir).join(bin_name);
-        if vh_core::proc::executable_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-
-    None
+    let resolved = best.or_else(|| {
+        paths
+            .first()
+            .cloned()
+            .map(|path| (path, "unknown".to_owned()))
+    });
+    let selected = resolved.as_ref().map(|(p, _)| p.clone());
+    *CODEX_SELECTION.lock().unwrap() = Some((paths, selected));
+    resolved
 }
 
 /// Returns `true` when the CLI binary for `engine` is installed locally.
@@ -1412,7 +1489,7 @@ pub fn build_codex_cmd(binary: &Path, req: &RunRequest) -> Command {
         apply_effort(&mut cmd);
         cmd.args(["-c", sandbox_cfg]);
         if req.execution_mode == ExecutionMode::Auto {
-            cmd.args(["-c", "approval_policy=\"on-request\""]);
+            cmd.args(["-c", "approval_policy=\"never\""]);
         }
         if let Some(mcp) = &req.mcp_server_cmd {
             append_codex_mcp_overrides(&mut cmd, mcp);
@@ -2871,6 +2948,18 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
+    fn picker_version_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("codex");
+        std::fs::write(&path, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let start = Instant::now();
+        assert!(codex_version(&path, start + Duration::from_millis(100)).is_none());
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
     fn parses_claude_ndjson_events() {
         let init_line = r#"{"type":"system","session_id":"claude-sess-1"}"#;
         let evs = parse_ndjson_line(EngineKind::Claude, init_line);
@@ -3575,6 +3664,18 @@ mod tests {
     }
 
     include!("engine/steer_tests.rs");
+    #[test]
+    fn regression_logs_auto_resume_noninteractive() {
+        let mut req = sample_run_request(EngineKind::Codex);
+        req.execution_mode = ExecutionMode::Auto;
+        req.session_id = Some("session".into());
+        let cmd = build_codex_cmd(Path::new("codex"), &req);
+        assert!(
+            cmd.get_args()
+                .any(|arg| arg == r#"approval_policy="never""#)
+        );
+    }
+
     fn sample_run_request(engine: EngineKind) -> RunRequest {
         RunRequest {
             engine,

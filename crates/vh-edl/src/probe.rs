@@ -379,8 +379,12 @@ pub(crate) fn probe_video_dimensions(path: &Path) -> Option<(u32, u32)> {
     ])
     .arg(path);
 
-    let (status, stdout, _) =
-        run_command_bounded(&mut cmd, Duration::from_secs(MAX_FFPROBE_SECS), 1024).ok()?;
+    let (status, stdout, _) = run_command_bounded(
+        &mut cmd,
+        Duration::from_secs(MAX_FFPROBE_SECS),
+        64 * 1024,
+    )
+    .ok()?;
     if !status.success() {
         return None;
     }
@@ -534,4 +538,34 @@ mod facts_tests {
         assert!(parse_input_facts(h264).alpha_decoder.is_none());
         assert_eq!(parse_input_facts("not json"), super::InputFacts::default());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn regression_rich_dimensions() {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(file) = std::env::var_os("VH_TEST_RICH_VIDEO") {
+        assert_eq!(probe_video_dimensions(Path::new(&file)), Some((2160, 3840)));
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let tool = tmp.path().join("ffprobe");
+    let file = tmp.path().join("video.mov");
+    let json = serde_json::json!({"streams":[{"width":3840,"height":2160,"side_data_list":[{"metadata":"x".repeat(4096)},{"rotation":90}]}]});
+    std::fs::write(&file, json.to_string()).unwrap();
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\nfor file do :; done\n/bin/cat \"$file\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        Command::new(std::env::current_exe().unwrap())
+            .arg("regression_rich_dimensions")
+            .env("VH_TEST_RICH_VIDEO", file)
+            .env("PATH", tmp.path())
+            .status()
+            .unwrap()
+            .success()
+    );
 }

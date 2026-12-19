@@ -602,16 +602,33 @@ struct SpawnRequest {
     command: Command,
     reply: std::sync::mpsc::Sender<(Command, std::io::Result<Child>)>,
     hold_fds: SpawnHoldFds,
+    priority_hook: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 #[cfg(target_os = "linux")]
-fn enqueue_spawn(
-    cmd: &mut Command,
-    hold_fds: SpawnHoldFds,
-) -> std::io::Result<std::sync::mpsc::Receiver<(Command, std::io::Result<Child>)>> {
-    use std::sync::{LazyLock, mpsc};
+fn current_priority() -> i32 {
+    // SAFETY: Linux returns the calling thread's current nice value.
+    unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }.min(19)
+}
 
-    static SPAWNER: LazyLock<std::io::Result<mpsc::Sender<SpawnRequest>>> = LazyLock::new(|| {
+/// Establish the normal launcher priority before a media worker lowers its own.
+#[cfg(target_os = "linux")]
+pub fn prepare_media_launcher() -> std::io::Result<()> {
+    media_launcher(current_priority()).map(|_| ())
+}
+
+#[cfg(target_os = "linux")]
+fn media_launcher(priority: i32) -> std::io::Result<(i32, std::sync::mpsc::Sender<SpawnRequest>)> {
+    use std::sync::{Mutex, atomic::Ordering, mpsc};
+
+    // A launcher may lower its children's priority, but cannot raise it without
+    // privileges. If a quieter caller arrived first, keep that thread alive
+    // for PDEATHSIG and start a new baseline from the higher priority caller.
+    static LAUNCHERS: Mutex<Vec<(i32, mpsc::Sender<SpawnRequest>)>> = Mutex::new(Vec::new());
+    let mut launchers = LAUNCHERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if launchers.last().is_none_or(|(base, _)| *base > priority) {
         let (tx, rx) = mpsc::channel::<SpawnRequest>();
         std::thread::Builder::new()
             .name("media-spawn".into())
@@ -620,9 +637,13 @@ fn enqueue_spawn(
                     mut command,
                     reply,
                     hold_fds,
+                    priority_hook,
                 } in rx
                 {
                     let child = command.spawn();
+                    if let Some(active) = priority_hook {
+                        active.store(false, Ordering::Relaxed);
+                    }
                     drop(hold_fds);
                     if let Err(mpsc::SendError((_, Ok(mut orphan)))) = reply.send((command, child))
                     {
@@ -631,16 +652,54 @@ fn enqueue_spawn(
                     }
                 }
             })?;
-        Ok(tx)
-    });
+        launchers.push((priority, tx));
+    }
+    let (base, sender) = launchers
+        .last()
+        .ok_or_else(|| std::io::Error::other("no media launcher"))?;
+    Ok((*base, sender.clone()))
+}
 
-    let sender = SPAWNER.as_ref().map_err(std::io::Error::other)?;
+#[cfg(target_os = "linux")]
+fn enqueue_spawn(
+    cmd: &mut Command,
+    hold_fds: SpawnHoldFds,
+) -> std::io::Result<std::sync::mpsc::Receiver<(Command, std::io::Result<Child>)>> {
+    use std::os::unix::process::CommandExt as _;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    let priority = current_priority();
+    let (base, sender) = media_launcher(priority)?;
+    let mut priority_hook = None;
+    if base < priority {
+        // Command retains pre_exec hooks on reuse. Disarm this one in the
+        // launcher after spawn so a later full-power request stays unchanged.
+        let active = Arc::new(AtomicBool::new(true));
+        let enabled = Arc::clone(&active);
+        // SAFETY: only an atomic load and a Linux syscall after fork.
+        unsafe {
+            cmd.pre_exec(move || {
+                if enabled.load(Ordering::Relaxed)
+                    && libc::setpriority(libc::PRIO_PROCESS, 0, priority) == -1
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        priority_hook = Some(active);
+    }
     let (reply, result) = mpsc::channel();
     let command = std::mem::replace(cmd, Command::new(""));
     if let Err(mpsc::SendError(req)) = sender.send(SpawnRequest {
         command,
         reply,
         hold_fds,
+        priority_hook,
     }) {
         *cmd = req.command;
         return Err(std::io::Error::other("media spawner stopped"));
@@ -650,7 +709,7 @@ fn enqueue_spawn(
 
 /// Launch on a permanent Linux thread. `PR_SET_PDEATHSIG` follows the thread
 /// that forks, even when another worker owns and waits for the returned child.
-/// Only spawn is serialized. Pipe reads, cancellation and waits stay with callers.
+/// Only spawn on the same launcher is serialized. Pipe reads, cancellation and waits stay with callers.
 pub fn spawn_media_child(cmd: &mut Command) -> std::io::Result<Child> {
     #[cfg(not(target_os = "linux"))]
     {
@@ -1025,6 +1084,53 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn wave4_media_priority_orders() {
+        let Some(order) = std::env::var_os("W4_PRIORITY_ORDER") else {
+            for order in ["0,15,0", "15,0,10"] {
+                let out = Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "proc::tests::wave4_media_priority_orders"])
+                    .env("W4_PRIORITY_ORDER", order)
+                    .output()
+                    .unwrap();
+                let log = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    out.status.success() && log.contains("1 passed"),
+                    "{order}: {log}"
+                );
+            }
+            return;
+        };
+        // SAFETY: reads the calling thread's priority.
+        let baseline = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        for delta in order.to_str().unwrap().split(',') {
+            let delta = delta.parse::<i32>().unwrap();
+            let actual = std::thread::spawn(move || {
+                // SAFETY: changes only this disposable thread.
+                unsafe { libc::nice(delta) };
+                let mut cmd = Command::new("nice");
+                cmd.stdout(Stdio::piped());
+                let out = spawn_media_child(&mut cmd)
+                    .unwrap()
+                    .wait_with_output()
+                    .unwrap();
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap()
+            })
+            .join()
+            .unwrap();
+            assert_eq!(actual, (baseline + delta).min(19));
+            // SAFETY: reads the calling thread's priority.
+            assert_eq!(
+                unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) },
+                baseline
+            );
+        }
+    }
 
     struct TestDir(PathBuf);
     impl TestDir {

@@ -1045,7 +1045,7 @@ fn group08_tasks_sep_2663_provider_clamping_and_mrtr_approvals() {
         )
         .expect("studio_task wait");
         let sc = &wait_res["result"]["structuredContent"];
-        assert_eq!(sc["effective_timeout_s"], json!(150));
+        assert_eq!(sc["effective_timeout_s"], json!(0.01));
         assert_eq!(sc["provider_cap_s"], json!(150));
         assert_eq!(sc["step_troubles"].as_array().unwrap().len(), 1);
 
@@ -1245,6 +1245,27 @@ fn group10_loopback_http_hardening_auth_slow_drip_concurrency_and_ipv6() {
             .expect("supportedVersions")
             .contains(&json!("2026-07-28"))
     );
+
+    // A legacy client keeps sending its negotiated version after initialize.
+    let legacy = [("MCP-Protocol-Version", "2025-11-25")];
+    let (status, _, body) = post_http(
+        &addr,
+        "/mcp",
+        r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#,
+        &legacy,
+    );
+    assert_eq!(status, 200);
+    let init: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    let (status, _, body) = post_http(
+        &addr,
+        "/mcp",
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+        &legacy,
+    );
+    assert_eq!(status, 200);
+    let list: Value = serde_json::from_slice(&body).unwrap();
+    assert!(list["result"]["tools"].is_array());
 
     // Keep-alive reuse: POST 200 -> notification 202 empty -> HEAD 405 empty body!
     {

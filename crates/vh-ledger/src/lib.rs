@@ -6,8 +6,8 @@ pub use capability_routing::{
 pub mod chat;
 pub mod sidebar;
 pub use chat::{
-    ConversationRecord, CriticVerdictRecord, MessageRecord, MessageStatus, NewConversationParams,
-    NewMessageParams, RenderJobRecord,
+    ConversationRecord, ConversationSnapshot, CriticVerdictRecord, MessageRecord, MessageStatus,
+    NewConversationParams, NewMessageParams, RenderJobRecord,
 };
 
 pub mod tasks;
@@ -249,8 +249,74 @@ fn verify_read_only_connection(conn: &Connection) -> Result<(), LedgerError> {
     Ok(())
 }
 
+fn ensure_project_keys(conn: &Connection) -> rusqlite::Result<()> {
+    const SCHEMA: &str = include_str!("schema.sql");
+    // Recheck under the writer lock if another opener could be migrating too.
+    let legacy = |db: &Connection, table: &str| {
+        db.query_row(
+            "SELECT count(*) = 1 FROM pragma_table_info(?1) WHERE pk > 0",
+            [table],
+            |row| row.get::<_, bool>(0),
+        )
+    };
+    if !legacy(conn, "artifacts")? && !legacy(conn, "scene_cards")? {
+        return conn.execute_batch(SCHEMA);
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let artifacts = legacy(&tx, "artifacts")?;
+    let scenes = legacy(&tx, "scene_cards")?;
+    if artifacts {
+        // Complete partially initialized legacy schemas before renaming the pair.
+        tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS idx_artifacts_project;
+            DROP INDEX IF EXISTS idx_reviews_artifact;
+            ALTER TABLE artifacts RENAME TO legacy_artifacts;
+            ALTER TABLE reviews RENAME TO legacy_reviews;",
+        )?;
+    }
+    if scenes {
+        tx.execute_batch("ALTER TABLE scene_cards RENAME TO legacy_scene_cards;")?;
+    }
+    tx.execute_batch(SCHEMA)?;
+    if artifacts {
+        // A promotion event survived even when the old global key dropped the row.
+        // Recover that project's path and role, sharing only hash-specific probe data.
+        tx.execute_batch("INSERT INTO artifacts SELECT * FROM legacy_artifacts;
+            INSERT INTO artifacts
+            SELECT a.sha256,e.project_slug,json_extract(e.payload_json,'$.rel_path'),
+                   json_extract(e.payload_json,'$.artifact_type'),a.decoded_ok,a.ffprobe_json,e.actor_role,e.created_at
+            FROM ledger_events e JOIN legacy_artifacts a ON a.sha256=e.artifact_sha256
+            WHERE e.event_type='artifact.promoted' AND json_valid(e.payload_json)
+              AND json_type(e.payload_json,'$.rel_path')='text'
+              AND json_type(e.payload_json,'$.artifact_type')='text'
+            ORDER BY e.ledger_seq
+            ON CONFLICT(project_slug,sha256) DO NOTHING;")?;
+        // A review alone cannot establish a local path or a verified promotion.
+        tx.execute_batch(
+            "INSERT INTO artifacts
+            SELECT artifact_sha256,project_slug,'','unknown',0,'{}','unknown',min(created_at)
+            FROM legacy_reviews GROUP BY project_slug,artifact_sha256
+            ON CONFLICT(project_slug,sha256) DO NOTHING;
+            INSERT INTO reviews SELECT * FROM legacy_reviews;
+            DROP TABLE legacy_reviews;
+            DROP TABLE legacy_artifacts;",
+        )?;
+    }
+    if scenes {
+        tx.execute_batch(
+            "INSERT INTO scene_cards SELECT * FROM legacy_scene_cards;
+            DROP TABLE legacy_scene_cards;",
+        )?;
+    }
+    tx.commit()
+}
+
 fn init_connection(conn: &Connection) -> Result<(), LedgerError> {
-    conn.execute_batch(include_str!("schema.sql"))?;
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+    )?;
+    ensure_project_keys(conn)?;
     ensure_approvals_schema(conn)?;
     ensure_chat_schema_migrations(conn)?;
     tasks::ensure_tasks_schema_conn(conn)?;
@@ -684,9 +750,14 @@ impl Ledger {
         let now = Self::now_iso();
         let tx = self.write_transaction()?;
         tx.execute(
-            "INSERT OR IGNORE INTO artifacts
+            "INSERT INTO artifacts
              (sha256, project_slug, rel_path, artifact_type, decoded_ok, ffprobe_json, produced_by_role, created_at)
-             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)",
+             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)
+             ON CONFLICT(project_slug,sha256) DO UPDATE SET
+               rel_path=excluded.rel_path, artifact_type=excluded.artifact_type,
+               decoded_ok=1, ffprobe_json=excluded.ffprobe_json,
+               produced_by_role=excluded.produced_by_role, created_at=excluded.created_at
+             WHERE artifacts.decoded_ok=0",
             params![
                 sha256.to_hex(),
                 slug.as_str(),
@@ -882,13 +953,13 @@ impl Ledger {
             // and zero unresolved Fail verdicts on that exact SHA-256.
             if target == LifecycleStage::HumanAccepted {
                 let pass_count: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM reviews WHERE artifact_sha256 = ?1 AND verdict = 'pass'",
-                    params![sha.to_hex()],
+                    "SELECT COUNT(*) FROM reviews WHERE artifact_sha256 = ?1 AND project_slug = ?2 AND verdict = 'pass'",
+                    params![sha.to_hex(),slug.as_str()],
                     |r| r.get(0),
                 )?;
                 let fail_count: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM reviews WHERE artifact_sha256 = ?1 AND verdict = 'fail'",
-                    params![sha.to_hex()],
+                    "SELECT COUNT(*) FROM reviews WHERE artifact_sha256 = ?1 AND project_slug = ?2 AND verdict = 'fail'",
+                    params![sha.to_hex(),slug.as_str()],
                     |r| r.get(0),
                 )?;
                 if pass_count == 0 || fail_count > 0 {
@@ -937,7 +1008,7 @@ impl Ledger {
             tx.execute(
                 "INSERT INTO scene_cards (scene_id, project_slug, title, summary, criteria_json, start_ms, duration_ms, status, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT(scene_id) DO UPDATE SET
+                 ON CONFLICT(project_slug, scene_id) DO UPDATE SET
                    title = excluded.title,
                    summary = excluded.summary,
                    criteria_json = excluded.criteria_json,
@@ -1732,6 +1803,226 @@ mod tests {
             .expect("create project");
 
         (ledger, slug)
+    }
+
+    fn pair(ledger: &mut Ledger) -> Result<[ProjectSlug; 2], LedgerError> {
+        let slugs = [ProjectSlug::parse("alpha")?, ProjectSlug::parse("beta")?];
+        for slug in &slugs {
+            ledger.create_project(
+                slug,
+                slug.as_str(),
+                ProjectKind::Recorded,
+                &format!("Projects/Active/{slug}"),
+                &ClientRequestId::generate(),
+            )?;
+        }
+        Ok(slugs)
+    }
+
+    #[test]
+    fn shared_hash_has_independent_stage_gates() -> Result<(), LedgerError> {
+        use LifecycleStage::{EditorialReview, HumanAccepted, TechnicalCheck};
+        let mut ledger = Ledger::open_in_memory()?;
+        let [a, b] = pair(&mut ledger)?;
+        let sha = ArtifactHash::of_slice(b"shared");
+        for slug in [&a, &b] {
+            ledger.record_promoted_artifact(
+                slug,
+                sha,
+                "master.mp4",
+                "master",
+                "{}",
+                "Rune",
+                &ClientRequestId::generate(),
+            )?;
+            for stage in [TechnicalCheck, EditorialReview] {
+                ledger.advance_stage(
+                    slug,
+                    stage,
+                    Some(sha),
+                    "Scout",
+                    &ClientRequestId::generate(),
+                )?;
+            }
+        }
+        ledger.record_review(
+            &a,
+            sha,
+            "Scout",
+            ReviewVerdict::Pass,
+            "{}",
+            "ok",
+            &ClientRequestId::generate(),
+        )?;
+        assert!(
+            ledger
+                .advance_stage(
+                    &b,
+                    HumanAccepted,
+                    Some(sha),
+                    "Scout",
+                    &ClientRequestId::generate()
+                )
+                .is_err()
+        );
+        ledger.record_review(
+            &a,
+            sha,
+            "Scout",
+            ReviewVerdict::Fail,
+            "{}",
+            "bad",
+            &ClientRequestId::generate(),
+        )?;
+        ledger.record_review(
+            &b,
+            sha,
+            "Scout",
+            ReviewVerdict::Pass,
+            "{}",
+            "ok",
+            &ClientRequestId::generate(),
+        )?;
+        ledger.advance_stage(
+            &b,
+            HumanAccepted,
+            Some(sha),
+            "Scout",
+            &ClientRequestId::generate(),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn purge_keeps_other_projects_review() -> Result<(), LedgerError> {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ledger = Ledger::open_in_memory()?;
+        let [a, b] = pair(&mut ledger)?;
+        let sha = ArtifactHash::of_slice(b"shared");
+        for slug in [&a, &b] {
+            ledger.record_promoted_artifact(
+                slug,
+                sha,
+                "master.mp4",
+                "master",
+                "{}",
+                "Rune",
+                &ClientRequestId::generate(),
+            )?;
+        }
+        ledger.record_review(
+            &b,
+            sha,
+            "Scout",
+            ReviewVerdict::Pass,
+            "{}",
+            "ok",
+            &ClientRequestId::generate(),
+        )?;
+        std::fs::create_dir_all(tmp.path().join("Projects/Active/alpha")).unwrap();
+        ledger.move_project(tmp.path(), &a, false)?;
+        ledger.purge_trash(tmp.path(), i64::MAX)?;
+        assert!(ledger.get_project(&a).is_err());
+        assert_eq!(ledger.list_artifacts(&b)?.len(), 1);
+        assert_eq!(ledger.list_reviews(&b)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn same_scene_id_keeps_both_titles() -> Result<(), LedgerError> {
+        let mut ledger = Ledger::open_in_memory()?;
+        let slugs = pair(&mut ledger)?;
+        for slug in &slugs {
+            let scene = SceneCard {
+                scene_id: "shot".into(),
+                project_slug: slug.clone(),
+                title: slug.as_str().into(),
+                summary: String::new(),
+                acceptance_criteria: vec![],
+                start_ms: 0,
+                duration_ms: 1000,
+                status: SceneStatus::Planned,
+            };
+
+            ledger.upsert_scene_cards(slug, &[scene], &ClientRequestId::generate())?;
+        }
+        for slug in &slugs {
+            assert_eq!(ledger.list_scene_cards(slug)?[0].title, slug.as_str());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_keys_migrate_once_with_cross_project_review() -> Result<(), LedgerError> {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("legacy.db");
+        let conn = Connection::open(&path)?;
+        conn.execute_batch("CREATE TABLE artifacts(sha256 TEXT PRIMARY KEY,project_slug TEXT,rel_path TEXT,artifact_type TEXT,decoded_ok INTEGER,ffprobe_json TEXT,produced_by_role TEXT,created_at TEXT);
+        CREATE TABLE reviews(review_id TEXT PRIMARY KEY,project_slug TEXT,artifact_sha256 TEXT REFERENCES artifacts(sha256),reviewer_role TEXT,verdict TEXT,criteria_json TEXT,notes TEXT,created_at TEXT);
+        CREATE TABLE scene_cards(scene_id TEXT PRIMARY KEY,project_slug TEXT,title TEXT,summary TEXT,criteria_json TEXT,start_ms INTEGER,duration_ms INTEGER,status TEXT,updated_at TEXT);
+        INSERT INTO scene_cards VALUES ('intro','alpha','Opening','','[]',0,1000,'planned','now');")?;
+        let mut old = Ledger {
+            conn,
+            read_only: false,
+        };
+        old.conn.execute_batch(include_str!("schema.sql"))?;
+        let [a, b] = pair(&mut old)?;
+        let sha = ArtifactHash::of_slice(b"shared");
+        old.conn.execute(
+            "INSERT INTO artifacts VALUES (?1,'alpha','alpha.mp4','master',1,'{}','Rune','now')",
+            [sha.to_hex()],
+        )?;
+        old.conn.execute(
+            "INSERT INTO ledger_events(client_request_id,project_slug,event_type,actor_role,
+                artifact_sha256,payload_json,created_at)
+             VALUES ('promo','beta','artifact.promoted','Rune',?1,?2,'now')",
+            params![sha.to_hex(),r#"{"rel_path":"beta.mp4","artifact_type":"master"}"#],
+        )?;
+        old.record_review(
+            &b,
+            sha,
+            "Scout",
+            ReviewVerdict::Pass,
+            "{}",
+            "ok",
+            &ClientRequestId::generate(),
+        )?;
+        let orphan = ArtifactHash::of_slice(b"review without promotion");
+        old.conn.execute(
+            "INSERT INTO artifacts VALUES (?1,'alpha','other.mp4','master',1,'{}','Rune','now')",
+            [orphan.to_hex()],
+        )?;
+        old.record_review(
+            &b, orphan, "Scout", ReviewVerdict::Pass, "{}", "ok", &ClientRequestId::generate(),
+        )?;
+        drop(old);
+        for _ in 0..2 {
+            let db = Ledger::open(&path)?;
+            let files = db.list_artifacts(&b)?;
+            assert_eq!(files.len(), 2);
+            assert!(files.iter().any(|f| f.sha256 == sha && f.rel_path == "beta.mp4" && f.decoded_ok));
+            assert!(files.iter().any(|f| f.sha256 == orphan && !f.decoded_ok));
+            assert_eq!(db.list_reviews(&b)?.len(), 2);
+            assert_eq!(db.list_scene_cards(&a)?[0].title, "Opening");
+            let violations: i64 = db.conn.query_row(
+                "SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0),
+            )?;
+            assert_eq!(violations, 0);
+            assert_eq!(
+                db.conn.query_row(
+                    "SELECT count(*) FROM pragma_table_info('scene_cards') WHERE pk>0",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                2
+            );
+        }
+        let mut db = Ledger::open(&path)?;
+        db.record_promoted_artifact(
+            &b, orphan, "recovered.mp4", "master", "{}", "Rune", &ClientRequestId::generate(),
+        )?;
+        assert!(db.list_artifacts(&b)?.iter().all(|f| f.decoded_ok));
+        Ok(())
     }
 
     #[test]

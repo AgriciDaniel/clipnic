@@ -8,6 +8,23 @@ use vh_core::{
     ToolStepRecord, VideoEngineKind,
 };
 
+/// Opaque, lossless undo data. Keep serialized fields and timestamps verbatim.
+#[derive(Debug, Clone)]
+pub struct ConversationSnapshot {
+    conversation: SnapshotRow,
+    messages: Vec<SnapshotRow>,
+    contexts: Vec<SnapshotRow>,
+    sessions: Vec<SnapshotRow>,
+}
+
+type SnapshotRow = Vec<rusqlite::types::Value>;
+
+fn snapshot_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SnapshotRow> {
+    (0..row.as_ref().column_count())
+        .map(|i| row.get(i))
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversationRecord {
     pub id: ConversationId,
@@ -380,18 +397,88 @@ impl Ledger {
         Ok(())
     }
 
+    /// Read the conversation and all rows that cascade on delete in one transaction.
+    pub fn snapshot_conversation(
+        &self,
+        conv_id: &ConversationId,
+    ) -> Result<ConversationSnapshot, LedgerError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let id = conv_id.as_str();
+        let conversation = tx.query_row(
+            "SELECT * FROM conversations WHERE id = ?1",
+            [id],
+            snapshot_row,
+        )?;
+        let read = |sql: &str| -> rusqlite::Result<Vec<SnapshotRow>> {
+            tx.prepare(sql)?.query_map([id], snapshot_row)?.collect()
+        };
+        let snapshot = ConversationSnapshot {
+            conversation,
+            messages: read("SELECT * FROM messages WHERE conversation_id = ?1 ORDER BY rowid")?,
+            contexts: read(
+                "SELECT * FROM message_contexts WHERE message_id IN
+                (SELECT id FROM messages WHERE conversation_id = ?1)",
+            )?,
+            sessions: read("SELECT * FROM conversation_sessions WHERE conversation_id = ?1")?,
+        };
+        tx.commit()?;
+        Ok(snapshot)
+    }
+
+    /// Restore a deleted conversation atomically. Conflicts abort the entire undo.
+    pub fn restore_conversation_snapshot(
+        &mut self,
+        snapshot: &ConversationSnapshot,
+    ) -> Result<(), LedgerError> {
+        let tx = self.write_transaction()?;
+        for (table, rows) in [
+            (
+                "conversations",
+                std::slice::from_ref(&snapshot.conversation),
+            ),
+            ("messages", snapshot.messages.as_slice()),
+            ("message_contexts", snapshot.contexts.as_slice()),
+            ("conversation_sessions", snapshot.sessions.as_slice()),
+        ] {
+            let Some(first) = rows.first() else { continue };
+            let placeholders = vec!["?"; first.len()].join(",");
+            let mut insert = tx.prepare(&format!("INSERT INTO {table} VALUES ({placeholders})"))?;
+            for row in rows {
+                insert.execute(rusqlite::params_from_iter(row))?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn restore_conversation(
         &mut self,
         conv: &ConversationRecord,
         messages: &[MessageRecord],
     ) -> Result<(), LedgerError> {
+        let tx = self.write_transaction()?;
         let participants_json = serde_json::to_string(&conv.participants)?;
-        self.conn.execute(
-            "INSERT OR REPLACE INTO conversations (
+        tx.execute(
+            "INSERT INTO conversations (
                 id, title, project_slug, lead_agent_id, participants_json,
                 engine, model, reasoning_effort, execution_mode,
                 pinned, unread, archived, parent_conversation_id, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(id) DO UPDATE SET
+                title=excluded.title,
+                project_slug=excluded.project_slug,
+                lead_agent_id=excluded.lead_agent_id,
+                participants_json=excluded.participants_json,
+                engine=excluded.engine,
+                model=excluded.model,
+                reasoning_effort=excluded.reasoning_effort,
+                execution_mode=excluded.execution_mode,
+                pinned=excluded.pinned,
+                unread=excluded.unread,
+                archived=excluded.archived,
+                parent_conversation_id=excluded.parent_conversation_id,
+                created_at=excluded.created_at,
+                updated_at=excluded.updated_at",
             params![
                 conv.id.as_str(),
                 conv.title,
@@ -413,13 +500,29 @@ impl Ledger {
             ],
         )?;
         for m in messages {
-            self.conn.execute(
-                "INSERT OR REPLACE INTO messages (
+            tx.execute(
+                "INSERT INTO messages (
                     id, conversation_id, role, agent_id, body,
                     thinking_json, tool_steps_json, changed_files_json, artifact_cards_json,
                     input_tokens, output_tokens, duration_ms, session_id, status, attachments_json,
                     created_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT(id) DO UPDATE SET
+                conversation_id=excluded.conversation_id,
+                role=excluded.role,
+                agent_id=excluded.agent_id,
+                body=excluded.body,
+                thinking_json=excluded.thinking_json,
+                tool_steps_json=excluded.tool_steps_json,
+                changed_files_json=excluded.changed_files_json,
+                artifact_cards_json=excluded.artifact_cards_json,
+                input_tokens=excluded.input_tokens,
+                output_tokens=excluded.output_tokens,
+                duration_ms=excluded.duration_ms,
+                session_id=excluded.session_id,
+                status=excluded.status,
+                attachments_json=excluded.attachments_json,
+                created_at=excluded.created_at",
                 params![
                     m.id.as_str(),
                     m.conversation_id.as_str(),
@@ -440,6 +543,7 @@ impl Ledger {
                 ],
             )?;
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1111,22 +1215,25 @@ mod tests {
             .expect("create conv");
 
         let msg = ledger
-            .append_message(NewMessageParams {
-                conversation_id: conv.id.clone(),
-                role: MessageRole::User,
-                agent_id: None,
-                body: "Polish my talking head and add FFrames lower thirds.".to_owned(),
-                thinking: Vec::new(),
-                tool_steps: Vec::new(),
-                changed_files: Vec::new(),
-                artifact_cards: Vec::new(),
-                input_tokens: 120,
-                output_tokens: 0,
-                duration_ms: 0,
-                session_id: None,
-                status: MessageStatus::Completed,
-                attachments: vec!["raw/take01.mp4".to_owned()],
-            })
+            .append_message_with_context(
+                NewMessageParams {
+                    conversation_id: conv.id.clone(),
+                    role: MessageRole::User,
+                    agent_id: None,
+                    body: "Polish my talking head and add FFrames lower thirds.".to_owned(),
+                    thinking: Vec::new(),
+                    tool_steps: Vec::new(),
+                    changed_files: Vec::new(),
+                    artifact_cards: Vec::new(),
+                    input_tokens: 120,
+                    output_tokens: 0,
+                    duration_ms: 0,
+                    session_id: None,
+                    status: MessageStatus::Completed,
+                    attachments: vec!["raw/take01.mp4".to_owned()],
+                },
+                Some(&42),
+            )
             .expect("append user msg");
 
         ledger
@@ -1145,7 +1252,42 @@ mod tests {
         assert_eq!(msgs[0].status, MessageStatus::Completed);
         assert_eq!(msgs[0].attachments, vec!["raw/take01.mp4".to_owned()]);
 
+        ledger
+            .upsert_conversation_session(&conv.id, &conv.lead_agent_id, conv.engine, "saved")
+            .unwrap();
+        ledger.restore_conversation(&listed[0], &msgs).unwrap();
+        assert_eq!(
+            ledger
+                .get_conversation_session(&conv.id, &conv.lead_agent_id, conv.engine)
+                .unwrap()
+                .as_deref(),
+            Some("saved")
+        );
+        assert_eq!(ledger.message_context::<i32>(&msg.id).unwrap(), Some(42));
+        let rows = |ledger: &Ledger| {
+            [
+                "conversations",
+                "messages",
+                "message_contexts",
+                "conversation_sessions",
+            ]
+            .map(|table| {
+                ledger
+                    .conn
+                    .query_row(&format!("SELECT * FROM {table}"), [], |row| {
+                        (0..row.as_ref().column_count())
+                            .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                            .collect::<rusqlite::Result<Vec<_>>>()
+                    })
+                    .optional()
+                    .unwrap()
+            })
+        };
+        let snapshot = ledger.snapshot_conversation(&conv.id).unwrap();
+        let before = rows(&ledger);
+        assert!(before.iter().all(Option::is_some));
         ledger.delete_conversation(&conv.id).expect("delete");
+        assert!(rows(&ledger).iter().all(Option::is_none));
         assert!(ledger.list_conversations().expect("empty").is_empty());
 
         ledger
@@ -1159,8 +1301,56 @@ mod tests {
             restored_msgs[0].attachments,
             vec!["raw/take01.mp4".to_owned()]
         );
+
+        ledger.delete_conversation(&conv.id).unwrap();
+        let mut duplicate = snapshot.clone();
+        duplicate.sessions.extend_from_within(..);
+        assert!(ledger.restore_conversation_snapshot(&duplicate).is_err());
+        assert!(rows(&ledger).iter().all(Option::is_none));
+        ledger.restore_conversation_snapshot(&snapshot).unwrap();
+        assert_eq!(rows(&ledger), before);
     }
 
+    #[test]
+    fn restore_rolls_back_on_message_error() {
+        let mut ledger = Ledger::open_in_memory().unwrap();
+        let conv = ledger
+            .create_conversation(NewConversationParams {
+                title: "Before".into(),
+                project_slug: None,
+                lead_agent_id: AgentId::new("nova"),
+                participants: vec![],
+                engine: EngineKind::Agy,
+                model: None,
+                reasoning_effort: ReasoningEffort::High,
+                execution_mode: ExecutionMode::Auto,
+                parent_conversation_id: None,
+            })
+            .unwrap();
+        let mut changed = conv.clone();
+        changed.title = "After".into();
+        ledger.conn.execute_batch("CREATE TEMP TRIGGER abort_restore BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'failed'); END;").unwrap();
+        let msg = MessageRecord {
+            id: MessageId::generate(),
+            conversation_id: conv.id.clone(),
+            role: MessageRole::User,
+            agent_id: None,
+            body: "text".into(),
+            thinking: vec![],
+            tool_steps: vec![],
+            changed_files: vec![],
+            artifact_cards: vec![],
+            input_tokens: 0,
+            output_tokens: 0,
+            duration_ms: 0,
+            session_id: None,
+            status: MessageStatus::Completed,
+            attachments: vec![],
+            created_at: conv.created_at.clone(),
+        };
+        assert!(ledger.restore_conversation(&changed, &[msg]).is_err());
+        assert_eq!(ledger.list_conversations().unwrap()[0].title, conv.title);
+    }
     #[test]
     fn conversation_sessions_upsert_get_clear_and_isolation() {
         let mut ledger = Ledger::open_in_memory().expect("mem ledger");

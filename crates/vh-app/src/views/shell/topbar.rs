@@ -284,7 +284,7 @@ pub fn render_topbar(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -
                     .when(app.sidebar_collapsed, |el| el.child(right_cmd_btn)),
             )
         }
-        NavSection::Studio if app.film_tab == FilmTab::Media => bar
+        NavSection::Studio if app.film_tab == FilmTab::Media && app.selected_slug.is_none() => bar
             .child(
                 div()
                     .h_flex()
@@ -339,6 +339,7 @@ pub fn render_topbar(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -
                     .when(off_edit, |el| {
                         el.child(
                             borderless_trigger("tb-back-to-edit", false, p)
+                                .debug_selector(|| "tb-back-to-edit".into())
                                 .flex_shrink_0()
                                 .whitespace_nowrap()
                                 .on_click(cx.listener(|this, _, _w, cx| {

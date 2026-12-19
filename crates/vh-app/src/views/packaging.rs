@@ -2458,6 +2458,26 @@ fn render_thumbnail_brief_card(
         )
 }
 
+#[derive(IntoElement)]
+struct TitleInput {
+    input: Entity<gpui_kit::component::input::InputState>,
+    preview: String,
+}
+
+impl RenderOnce for TitleInput {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = self.input.read(cx);
+        if state.value().trim().is_empty()
+            && state.presentation().placeholder().as_ref() != self.preview.as_str()
+        {
+            self.input.update(cx, |state, cx| {
+                state.set_placeholder(self.preview, window, cx);
+            });
+        }
+        Input::new(&self.input).appearance(false)
+    }
+}
+
 fn render_title_scorer_card(
     app: &StudioApp,
     slug_key: &str,
@@ -2525,7 +2545,7 @@ fn render_title_scorer_card(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(Input::new(&app.pkg_title_a_input).appearance(false))
+                .child(TitleInput { input: app.pkg_title_a_input.clone(), preview: titles.0.to_owned() })
                 .into_any_element(),
             None,
             p,
@@ -2543,7 +2563,7 @@ fn render_title_scorer_card(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(Input::new(&app.pkg_title_alt_input).appearance(false))
+                .child(TitleInput { input: app.pkg_title_alt_input.clone(), preview: titles.1.to_owned() })
                 .into_any_element(),
             None,
             p,
@@ -2606,6 +2626,21 @@ fn render_title_scorer_card(
                 cx.notify();
             }),
         ))
+}
+
+fn title_subtitle(subtitle: &str, angle: TitleAngle) -> String {
+    if subtitle.contains(angle.label()) {
+        subtitle.to_owned()
+    } else {
+        format!("{subtitle} · {}", angle.label())
+    }
+}
+
+#[core::prelude::v1::test]
+fn view_regression_title_subtitle() {
+    assert_eq!(title_subtitle("Contrast / Benchmark", TitleAngle::ContrastBenchmark), "Contrast / Benchmark");
+    assert_eq!(title_subtitle("Curiosity / Artifact + Turn", TitleAngle::ArtifactTurn), "Curiosity / Artifact + Turn");
+    assert_eq!(title_subtitle("Primary / Outcome", TitleAngle::Neutral), "Primary / Outcome · Informational");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2700,7 +2735,7 @@ fn render_title_slot_row(
                     div()
                         .text_size(px(11.0))
                         .text_color(p.text_muted)
-                        .child(format!("{subtitle} · {}", report.angle.label())),
+                        .child(title_subtitle(subtitle, report.angle)),
                 )
                 .child(
                     div()

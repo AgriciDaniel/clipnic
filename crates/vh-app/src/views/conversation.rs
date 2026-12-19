@@ -179,7 +179,7 @@ pub(crate) fn render_artifact_card(
                     return;
                 }
             }
-            this.film_tab = target_tab;
+            switch_studio_tab(this, target_tab);
             this.show_inspector(target_inspector);
             if this.active_section == NavSection::Conversation {
                 this.split_studio_open = true;
@@ -1195,6 +1195,53 @@ fn render_live_streaming_turn(
         })
 }
 
+// The scheduler drops its barrier after synthesis. Saved replies remain available
+// in the virtualized chat history, including reports inside Markdown fences.
+fn report_dissent(body: &str) -> Vec<String> {
+    if !body.contains("\"dissent\"") {
+        return Vec::new();
+    }
+    body.match_indices('{')
+        .find_map(|(start, _)| {
+            let report = serde_json::Deserializer::from_str(&body[start..])
+                .into_iter::<serde_json::Value>()
+                .next()?
+                .ok()?;
+            let points = report.get("dissent")?.as_array()?;
+            Some(
+                points
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
+}
+
+fn helper_callout(warning: bool, text: String, p: Palette) -> Div {
+    let (selector, color) = if warning {
+        ("helper-warning", p.dot_rose)
+    } else {
+        ("helper-dissent", p.dot_amber)
+    };
+    div()
+        .debug_selector(move || selector.into())
+        .w_full()
+        .rounded(px(6.))
+        .border_l_2()
+        .border_color(color)
+        .bg(color.opacity(0.12))
+        .px(px(8.))
+        .py(px(5.))
+        .text_size(px(12.))
+        .text_color(p.text)
+        .when(warning, |el| el.line_clamp(3))
+        .child(text)
+}
+
 fn render_message_row(
     app: &StudioApp,
     msg: &MessageRecord,
@@ -1213,12 +1260,20 @@ fn render_message_row(
             .agent_id
             .as_ref()
             .and_then(|id| app.role_by_id(id))
-            .map_or("A helper", |r| r.name.as_str());
+            .map_or_else(|| msg.agent_id.as_ref().map_or("A helper", AgentId::as_str), |r| r.name.as_str());
+        let reason = msg.body.rsplit("**Error:** ").next().unwrap_or_default().trim();
+        let reason = if msg.status == MessageStatus::Interrupted {
+            "The worker disconnected."
+        } else if reason.is_empty() {
+            "No error details were returned."
+        } else {
+            reason
+        };
         return div()
-            .h_flex()
-            .items_center()
+            .v_flex()
+            .items_start()
             .text_size(px(12.))
-            .child(format!("{name} could not finish."))
+            .child(helper_callout(true, format!("{name} could not finish. {reason}"), p))
             .child(
                 borderless_trigger(SharedString::from(key.clone()), false, p)
                     .child("Details")
@@ -1517,6 +1572,12 @@ fn render_message_row(
                 .w_full()
                 .v_flex()
                 .gap(px(8.0))
+                .when(msg.role == MessageRole::Assistant && msg.status == MessageStatus::Completed, |row| {
+                    let name = app.role_by_id(&agent_id).map_or(agent_id.as_str(), |r| r.name.as_str());
+                    row.children(report_dissent(&msg.body).into_iter().map(|point| {
+                        helper_callout(false, format!("{name} disagrees. {point}"), p)
+                    }))
+                })
                 .when(is_search_hit, |el| {
                     el.p(px(10.0))
                         .rounded(px(12.0))
@@ -2366,6 +2427,17 @@ pub fn render_chat(
         .into_any_element()
 }
 
+pub(super) fn split_chat_width(available: f32) -> f32 {
+    (available * 0.5).min(available - 440.).max(280.)
+}
+
+fn switch_studio_tab(app: &mut StudioApp, tab: FilmTab) {
+    if app.film_tab == FilmTab::Review && tab != FilmTab::Review {
+        app.stop_playback_streams();
+    }
+    app.film_tab = tab;
+}
+
 pub fn render_conversation(
     app: &StudioApp,
     window: &mut Window,
@@ -2373,8 +2445,11 @@ pub fn render_conversation(
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let chat_column = div()
-        .flex_1()
-        .min_w(px(360.0))
+        .when(!app.split_studio_open, gpui_kit::Styled::flex_1)
+        .when(app.split_studio_open, |el| {
+            let available = f32::from(window.viewport_size().width) - app.visible_sidebar_width();
+            el.w(px(split_chat_width(available))).flex_shrink_0()
+        })
         .h_full()
         .min_h_0()
         .v_flex()
@@ -2392,10 +2467,11 @@ pub fn render_conversation(
         let mini_tab =
             |id: &'static str, lbl: &'static str, tab: FilmTab, active: bool, cx: &mut Context<StudioApp>| {
                 borderless_pill(id, active, p)
+                    .debug_selector(|| id.into())
                     .py(px(4.0))
                     .rounded(px(7.0))
                     .on_click(cx.listener(move |this, _, _w, cx| {
-                        this.film_tab = tab;
+                        switch_studio_tab(this, tab);
                         cx.notify();
                     }))
                     .child(lbl)
@@ -2404,7 +2480,7 @@ pub fn render_conversation(
         Some(
             div()
                 .flex_1()
-                .min_w(px(440.0))
+                .min_w_0()
                 .h_full()
                 .min_h_0()
                 .border_l_1()
@@ -2449,11 +2525,13 @@ pub fn render_conversation(
                         .child(
                             div()
                                 .id("sp-close-btn")
+                                .debug_selector(|| "sp-close-btn".into())
                                 .p(px(5.0))
                                 .rounded(px(7.0))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_hover))
                                 .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.stop_playback_streams();
                                     this.split_studio_open = false;
                                     cx.notify();
                                 }))

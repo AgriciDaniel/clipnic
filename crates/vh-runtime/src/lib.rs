@@ -6,6 +6,7 @@ pub mod engine;
 pub mod laya;
 pub mod models;
 pub mod prompt;
+pub mod protocol;
 pub mod room;
 pub mod skill_router;
 
@@ -107,6 +108,14 @@ pub struct BackgroundWorkerPool {
 }
 
 impl BackgroundWorkerPool {
+    pub fn stop_tab(&self, tab: &str) -> Result<(), WorkerPoolError> {
+        self.driver
+            .as_ref()
+            .ok_or(WorkerPoolError::Unavailable)?
+            .stop_worker_tab(tab)
+            .map_err(|e| WorkerPoolError::Backend(e.to_string()))
+    }
+
     /// Probes the local host for the optional background worker runtime.
     pub fn detect() -> Self {
         let detection = HerdrDriver::detect();

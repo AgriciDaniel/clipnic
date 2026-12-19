@@ -22,6 +22,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use vh_core::{AgentId, ApprovalDecision, ExecutionMode};
 
+const DEFAULT_LEAD: &str = "Atlas";
+
 struct SuggestionItem {
     title: String,
     subtitle: String,
@@ -68,7 +70,7 @@ fn default_specialist_starters(active_project: Option<(&str, &str)>) -> Vec<Sugg
         },
         SuggestionItem {
             title: "Plan a shot-by-shot video and pick the best lane".to_owned(),
-            subtitle: "Nova \u{00b7} Director".to_owned(),
+            subtitle: "Nova \u{00b7} Secretary".to_owned(),
             prompt: "Take my topic, recommend the best shot-by-shot Hybrid Director plan across Huashu Best One (Motion, Art Motion, Design) and Studio lanes (Talking-Head, Remotion+21st, FFrames), and draft Plan v1 with real visual carriers and acceptance criteria."
                 .to_owned(),
             agent_id: AgentId::new("secretary"),
@@ -133,8 +135,11 @@ fn build_studio_suggestions(app: &StudioApp) -> Vec<SuggestionItem> {
     }
 
     let active_proj = app
-        .projects
-        .first()
+        .new_conv_project
+        .iter()
+        .chain(&app.selected_slug)
+        .find_map(|slug| app.projects.iter().find(|project| &project.slug == slug))
+        .or_else(|| app.projects.first())
         .map(|proj| (proj.title.as_str(), proj.slug.as_str()));
 
     for starter in default_specialist_starters(active_proj) {
@@ -167,7 +172,7 @@ pub fn render_new_conversation(
         .map_or_else(|| "All Projects".to_owned(), |pr| pr.title.clone());
 
     let lead_role = app.role_by_id(&app.new_conv_agent);
-    let lead_label = lead_role.map_or_else(|| "Nova".to_owned(), |r| r.name.clone());
+    let lead_label = lead_role.map_or_else(|| DEFAULT_LEAD.to_owned(), |r| r.name.clone());
 
     let suggestions = build_studio_suggestions(app);
 
@@ -942,7 +947,37 @@ pub fn render_new_conversation(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{StudioApp, build_studio_suggestions, default_specialist_starters};
+    use gpui_kit::gpui;
+
+    #[gpui::test]
+    fn council_suggestions(cx: &mut gpui::TestAppContext) {
+        crate::views::view_regressions::render(cx, |app| {
+            let original = app.selected_slug.clone().unwrap();
+            let selected = app.create_project_titled("Selected").unwrap();
+            let first = app.create_project_titled("First").unwrap();
+            app.selected_slug = Some(selected.clone());
+            app.new_conv_project = Some(original.clone());
+            let check = |app: &StudioApp, slug: &vh_core::ProjectSlug| {
+                assert!(build_studio_suggestions(app)
+                    .iter()
+                    .any(|item| item.prompt.contains(slug.as_str())), "missing {slug}");
+            };
+            check(app, &original);
+            app.new_conv_project = Some(vh_core::ProjectSlug::parse("missing").unwrap());
+            check(app, &selected);
+            app.selected_slug = None;
+            check(app, &first);
+        });
+    }
+
+    #[::core::prelude::v1::test]
+    fn council_roles() {
+        let items = super::default_specialist_starters(None);
+        assert!(items.iter().any(|item| item.agent_id == vh_core::AgentId::new("secretary")
+            && item.subtitle == "Nova · Secretary"));
+        assert_eq!(super::DEFAULT_LEAD, "Atlas");
+    }
 
     #[::core::prelude::v1::test]
     fn hybrid_director_leads_the_nine_specialist_starters() {

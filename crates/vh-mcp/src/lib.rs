@@ -707,6 +707,36 @@ impl std::io::Read for RequestReader<'_> {
     }
 }
 
+// This notification only refreshes the window. It cannot change an approval.
+#[cfg(unix)]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ApprovalNotification {
+    schema_version: u32,
+    approval_changed: String,
+    project_slug: ProjectSlug,
+}
+
+fn notify_approval(state: &mcp2::McpServerState, slug: &ProjectSlug, approval_id: &str) {
+    if let Some(bus) = &state.bus {
+        bus.publish(StudioEvent::ApprovalDecided {
+            project_slug: slug.clone(),
+            approval_id: approval_id.to_owned(),
+        });
+        return;
+    }
+    #[cfg(unix)]
+    if state.sock_path.exists() {
+        let _ = send_notification(
+            &state.sock_path,
+            &ApprovalNotification {
+                schema_version: IPC_SCHEMA_VERSION,
+                approval_changed: approval_id.to_owned(),
+                project_slug: slug.clone(),
+            },
+        );
+    }
+}
+
 /// Serves one connection on the `0600` Unix socket after verifying `SO_PEERCRED`,
 /// routing events through `bus` when provided.
 #[cfg(unix)]
@@ -734,7 +764,18 @@ pub fn serve_one_connection_with_bus(
     } else {
         match serde_json::from_str::<IpcEnvelope>(&line) {
             Ok(env) => handle_request_with_bus(vault, env.request, bus),
-            Err(e) => IpcResponse::err(format!("invalid ipc envelope: {e}")),
+            Err(e) => match serde_json::from_str::<ApprovalNotification>(&line) {
+                Ok(change) if change.schema_version == IPC_SCHEMA_VERSION => {
+                    if let Some(bus) = bus {
+                        bus.publish(StudioEvent::ApprovalDecided {
+                            project_slug: change.project_slug,
+                            approval_id: change.approval_changed,
+                        });
+                    }
+                    IpcResponse::ok(serde_json::json!({}))
+                }
+                _ => IpcResponse::err(format!("invalid ipc envelope: {e}")),
+            },
         }
     };
     let mut out = serde_json::to_string(&resp)?;
@@ -753,26 +794,39 @@ pub fn call_or_fallback(
 ) -> IpcResponse {
     #[cfg(unix)]
     if sock_path.exists()
-        && let Ok(mut stream) = UnixStream::connect(sock_path)
-    {
-        let env = IpcEnvelope {
+        && let Some(response) = send_ipc(sock_path, &IpcEnvelope {
             schema_version: IPC_SCHEMA_VERSION,
             request: request.clone(),
-        };
-        if let Ok(mut line) = serde_json::to_string(&env) {
-            line.push('\n');
-            if stream.write_all(line.as_bytes()).is_ok() && stream.flush().is_ok() {
-                let mut reader = BufReader::new(stream);
-                let mut reply = String::new();
-                if reader.read_line(&mut reply).is_ok()
-                    && let Ok(parsed) = serde_json::from_str::<IpcResponse>(&reply)
-                {
-                    return parsed;
-                }
-            }
-        }
+        })
+    {
+        return response;
     }
     handle_request(vault, request)
+}
+
+#[cfg(unix)]
+fn send_ipc(sock_path: &Path, message: &impl serde::Serialize) -> Option<IpcResponse> {
+    exchange(UnixStream::connect(sock_path).ok()?, message)
+}
+
+#[cfg(unix)]
+fn send_notification(sock_path: &Path, message: &impl serde::Serialize) -> Option<IpcResponse> {
+    let stream = UnixStream::connect(sock_path).ok()?;
+    let timeout = Some(std::time::Duration::from_millis(500));
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    exchange(stream, message)
+}
+
+#[cfg(unix)]
+fn exchange(mut stream: UnixStream, message: &impl serde::Serialize) -> Option<IpcResponse> {
+    let mut line = serde_json::to_string(message).ok()?;
+    line.push('\n');
+    stream.write_all(line.as_bytes()).ok()?;
+    stream.flush().ok()?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).ok()?;
+    serde_json::from_str(&reply).ok()
 }
 
 /// Queries the ported Design Craft catalog (`Design Craft/INDEX.md`) with optional

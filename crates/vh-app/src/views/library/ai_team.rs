@@ -413,13 +413,14 @@ pub(super) fn render_agent_detail(
                 .flex_shrink_0()
                 .w_full()
                 .h_flex()
+                .flex_wrap()
                 .items_start()
                 .justify_between()
                 .gap(px(12.0))
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(220.0))
                         .h_flex()
                         .items_center()
                         .gap(px(14.0))
@@ -456,8 +457,8 @@ pub(super) fn render_agent_detail(
                 )
                 .child(
                     div()
-                        .flex_shrink_0()
                         .h_flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
                         .when(!peers_for_header_team.is_empty(), |el| {

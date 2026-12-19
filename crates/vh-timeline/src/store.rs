@@ -567,7 +567,12 @@ impl TimelineHistory {
         let stored_base = self.base;
         let is_eligible = |entry: &JournalEntry| -> bool {
             if entry.timeline_id.as_deref() != doc_timeline_id {
-                return false;
+                // A cached legacy writer can append before its first reset adopts the ID.
+                return entry.timeline_id.is_none()
+                    && doc_timeline_id.is_some()
+                    && checkpoint.is_some_and(|(writer, seq)| {
+                        writer == &entry.writer_id && entry.seq > *seq
+                    });
             }
             if let Some((cw, cseq)) = checkpoint
                 && &entry.writer_id == cw
@@ -795,19 +800,11 @@ impl TimelineHistory {
             }
 
             let mut newly_created = false;
-            let mut file_locked = false;
+            let mut reused = false;
             if let Some(cached) = slot.as_mut() {
                 cached.file.lock()?;
                 if file_inode_matches_path(&cached.file, &root.join("work").join(JOURNAL_FILE)) {
-                    file_locked = true;
-                    if !cached_tail_still_valid(cached) {
-                        let scan = scan_journal_frames(&cached.file)?;
-                        cached.write_offset = scan.tail_offset;
-                        cached.first_frame_header = scan.first_header;
-                        cached.last_frame_offset = scan.last_frame_offset;
-                        cached.last_frame_header = scan.last_header;
-                        cached.capacity = cached.file.metadata()?.len();
-                    }
+                    reused = true;
                 } else {
                     let _ = cached.file.unlock();
                     *slot = None;
@@ -840,7 +837,7 @@ impl TimelineHistory {
                         ))
                     })?
                 };
-                file_locked = true;
+
                 let meta = file.metadata()?;
                 let current_len = meta.len();
                 let mut capacity = current_len;
@@ -911,6 +908,15 @@ impl TimelineHistory {
 
             let res: Result<(), TimelineError> = (|| {
                 let cached = slot.as_mut().expect("journal handle initialized");
+                // Keep all fallible cache refreshes inside the append cleanup boundary.
+                if reused && !cached_tail_still_valid(cached) {
+                    let scan = scan_journal_frames(&cached.file)?;
+                    cached.write_offset = scan.tail_offset;
+                    cached.first_frame_header = scan.first_header;
+                    cached.last_frame_offset = scan.last_frame_offset;
+                    cached.last_frame_header = scan.last_header;
+                    cached.capacity = cached.file.metadata()?.len();
+                }
                 let entry = JournalEntry {
                     timeline_id: cached.timeline_id.clone(),
                     writer_id: writer_id.to_owned(),
@@ -953,7 +959,7 @@ impl TimelineHistory {
                 Ok(())
             })();
 
-            if file_locked && let Some(cached) = slot.as_ref() {
+            if let Some(cached) = slot.as_ref() {
                 let _ = cached.file.unlock();
             }
             if res.is_err() {
@@ -1039,6 +1045,10 @@ impl TimelineHistory {
                 {
                     if write_all_at_offset(&cached.file, &[0u8; 4], 0).is_ok() {
                         let _ = cached.file.sync_data();
+                        // A legacy document gains its ID at the first checkpoint.
+                        if cached.timeline_id.is_none() {
+                            cached.timeline_id = read_doc_timeline_id(&work);
+                        }
                         cached.write_offset = 0;
                         cached.first_frame_header = None;
                         cached.last_frame_header = None;
@@ -1630,4 +1640,94 @@ mod tests {
         TimelineHistory::reset_journal(root, writer, seq, true);
         Ok(())
     }
+}
+
+#[test]
+fn regression_legacy_checkpoint_replay() -> Result<(), TimelineError> {
+    legacy_checkpoint(true)
+}
+#[test]
+fn council_delayed_reset() -> Result<(), TimelineError> {
+    legacy_checkpoint(false)
+}
+#[cfg(test)]
+fn legacy_checkpoint(reset: bool) -> Result<(), TimelineError> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    TimelineHistory::load_or_init(root, "Init", &[])?;
+    let path = root.join("work/timeline.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    doc.as_object_mut().unwrap().remove("timeline_id").unwrap();
+    std::fs::write(&path, serde_json::to_vec(&doc)?)?;
+    let mut h = TimelineHistory::load_if_exists(root)?.unwrap();
+    for seq in 1..=2 {
+        let mut edit = h.current.timeline.clone();
+        edit.title = format!("Edit {seq}");
+        h.commit_timeline("Human", "rename", edit);
+        TimelineHistory::append_journal_entry(
+            root,
+            "writer",
+            seq,
+            h.saved_base(),
+            h.generation,
+            h.undo_count(),
+            h.redo_count(),
+            &h.current,
+        )?;
+        if seq == 1 {
+            h.save_atomic_checkpoint(root, "writer", seq)?;
+            if reset {
+                TimelineHistory::reset_journal(root, "writer", seq, false);
+            }
+        }
+    }
+    let recovered = TimelineHistory::load_if_exists(root)?.unwrap();
+    assert_eq!(recovered.current.timeline.title, "Edit 2");
+    if reset {
+        // After reset the second frame has an explicit ID. A different ID must win.
+        let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        doc["timeline_id"] = serde_json::json!("different");
+        fs::write(&path, serde_json::to_vec(&doc)?)?;
+        let recovered = TimelineHistory::load_if_exists(root)?.unwrap();
+        assert_eq!(recovered.current.timeline.title, "Edit 1");
+    } else {
+        let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        for checkpoint in [("foreign", 1), ("writer", 2), ("writer", 3)] {
+            doc["journal_checkpoint"] = serde_json::json!(checkpoint);
+            fs::write(&path, serde_json::to_vec(&doc)?)?;
+            let recovered = TimelineHistory::load_if_exists(root)?.unwrap();
+            assert_eq!(recovered.current.timeline.title, "Edit 1");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn council_scan_error_unlocks() -> Result<(), TimelineError> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let h = TimelineHistory::load_or_init(root, "Init", &[])?;
+    let append = |seq| {
+        TimelineHistory::append_journal_entry(
+            root,
+            "writer",
+            seq,
+            h.saved_base(),
+            h.generation,
+            h.undo_count(),
+            h.redo_count(),
+            &h.current,
+        )
+    };
+    append(1)?;
+    let path = root.join("work").join(JOURNAL_FILE);
+    // Same inode and writable for locking, but positional reads will fail.
+    let write_only = File::options().write(true).open(&path)?;
+    let _duplicate = write_only.try_clone()?;
+    JOURNAL_CACHE.with(|cache| cache.borrow_mut().as_mut().unwrap().file = write_only);
+    assert!(append(2).is_err());
+    JOURNAL_CACHE.with(|cache| assert!(cache.borrow().is_none()));
+    File::open(path)?.try_lock().unwrap();
+    Ok(())
 }

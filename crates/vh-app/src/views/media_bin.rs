@@ -114,6 +114,9 @@ struct OpenArchiveSourceTab {
     license_hint: &'static str,
 }
 
+const ARCHIVE_LICENSES: &str = OPEN_ARCHIVE_SOURCES[0].license_hint;
+const ARCHIVE_DESCRIPTION: &str = "Search Wikimedia Commons, Internet Archive, and NASA Media for CC0 / Public Domain / CC-BY media. Check each item for credit requirements.";
+
 const OPEN_ARCHIVE_SOURCES: [OpenArchiveSourceTab; 4] = [
     OpenArchiveSourceTab {
         cli_value: "all",
@@ -1107,12 +1110,16 @@ fn render_media_grid(
                                 .child(
                                     div()
                                         .h_flex()
+                                        .flex_wrap()
+                                        .gap(px(4.0))
                                         .items_center()
                                         .justify_between()
                                         .pt(px(2.0))
                                         .child(
                                             div()
                                                 .h_flex()
+                                                .flex_wrap()
+                                                .min_w_0()
                                                 .gap(px(4.0))
                                                 .when(is_video, |el| {
                                                     el.child(
@@ -1768,7 +1775,7 @@ fn render_stock_panel(
                 ),
         )
         .child(if stock_source_tab == 0 {
-            quiet_dot_badge("CC0 / Public Domain", p.dot_green, p)
+            quiet_dot_badge(ARCHIVE_LICENSES, p.dot_green, p)
         } else {
             quiet_dot_badge("API key", p.dot_blue, p)
         });
@@ -1881,9 +1888,7 @@ fn render_open_archives_body(
                                     div()
                                         .text_size(px(11.5))
                                         .text_color(p.text_muted)
-                                        .child(
-                                            "Search Wikimedia Commons, Internet Archive, and NASA Media with strict HTTPS host allowlisting and automatic CC0 / Public Domain attribution.",
-                                        ),
+                                        .child(ARCHIVE_DESCRIPTION),
                                 ),
                         )
                         .child(quiet_dot_badge("Zero API Key", p.dot_blue, p)),
@@ -2341,6 +2346,14 @@ pub fn render_media_bin_drawer(app: &StudioApp, p: Palette, cx: &mut Context<Stu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn council_archive_labels() {
+        let licenses = super::OPEN_ARCHIVE_SOURCES[0].license_hint;
+        assert_eq!(licenses, "CC0 / Public Domain / CC-BY");
+        assert_eq!(super::ARCHIVE_LICENSES, licenses);
+        assert!(super::ARCHIVE_DESCRIPTION.contains(licenses));
+    }
 
     #[::core::prelude::v1::test]
     fn earshot_presets_and_cli_formatting_strip_shell_chars() {

@@ -1,15 +1,14 @@
 //! The title menu and command palette use the same list and dispatch.
 use super::timeline_view::{
-    self, PendingTimelineSuggestion, PreviewSizeMode, TrackKind, VoRecordState, read_ui_state,
+    self, PreviewSizeMode, TrackKind, VoRecordState, read_ui_state,
     update_ui_state,
 };
 use crate::assets::icon_svg;
 use crate::state::{FilmTab, InspectorTab, StudioApp};
-use crate::theme::{Palette, format_ms};
+use crate::theme::Palette;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::*;
-use vh_timeline::{TimelineMarker, TimelineOp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StudioCommand {
@@ -35,6 +34,7 @@ pub enum StudioCommand {
     Marker,
     In,
     Out,
+    ClearRange,
     Mute,
     Speed,
     Loop,
@@ -49,7 +49,7 @@ pub enum StudioCommand {
     Width(i32),
 }
 use StudioCommand::{
-    Add, Bin, Chat, ClearVoice, Clip, Compare, Diff, Fit, FitTimeline, Frame, Grid, Guide, Import,
+    Add, Bin, Chat, ClearRange, ClearVoice, Clip, Compare, Diff, Fit, FitTimeline, Frame, Grid, Guide, Import,
     In, Libraries, Live, Loop, Marker, Media, Mute, Next, Out, Panel, Previous, Quality, Scenes,
     Shots, Size, Speed, Suggest, Tighten, Transcript, VoiceMarker, Width,
 };
@@ -152,6 +152,7 @@ pub fn commands(app: &StudioApp) -> Vec<(&'static str, String, StudioCommand)> {
     add("Timeline", "Add marker", Marker);
     add("Timeline", "In (I)", In);
     add("Timeline", "Out (O)", Out);
+    add("Timeline", "Clear In/Out", ClearRange);
     add(
         "Playback",
         if app.studio_defaults.volume.effective() == 0 {
@@ -245,7 +246,10 @@ impl StudioCommand {
                 app.show_inspector(InspectorTab::Files);
                 app.media_bin_drawer_open = true;
             }
-            Libraries => app.film_tab = FilmTab::Media,
+            Libraries => {
+                app.stop_playback_streams();
+                app.film_tab = FilmTab::Media;
+            }
             Width(delta) => {
                 app.panel_resized = true;
                 app.inspector_width = (app.inspector_width + delta as f32)
@@ -282,6 +286,11 @@ impl StudioCommand {
             }
             In => app.range_start_ms = Some(ms),
             Out => app.range_end_ms = Some(ms),
+            ClearRange => {
+                app.range_start_ms = None;
+                app.range_end_ms = None;
+                app.show_notice("In and Out marks cleared");
+            }
             Mute => {
                 app.toggle_mute();
                 app.show_notice(if app.studio_defaults.volume.effective() == 0 {
@@ -368,8 +377,6 @@ pub fn render_studio_menu(
         })
 }
 fn show_diff(this: &mut StudioApp) {
-    let playhead = this.playhead_ms;
-    let active_slug = this.selected_slug.clone();
     let has_existing = update_ui_state(|state| {
         if state.pending_suggestion.is_some() {
             state.toggle_suggestion_expanded();
@@ -382,27 +389,7 @@ fn show_diff(this: &mut StudioApp) {
         if this.prev_frame_image.is_some() {
             this.check_fixes_mode = !this.check_fixes_mode;
         } else {
-            let mk_id = format!("ai-mk-{}", ulid::Ulid::new());
-            update_ui_state(|state| {
-                state.stage_suggestion_batch(PendingTimelineSuggestion {
-                    project_slug: active_slug,
-                    batch_id: format!("preview-{}", ulid::Ulid::new()),
-                    author: "Vega".to_owned(),
-                    summary: format!("Pin editorial beat @ {}", format_ms(playhead)),
-                    diff_lines: vec![format!(
-                        "+ SetMarker 'Beat' @ {} (1 undoable step)",
-                        format_ms(playhead)
-                    )],
-                    ops: vec![TimelineOp::SetMarker {
-                        marker: TimelineMarker {
-                            marker_id: mk_id,
-                            timeline_ms: playhead,
-                            label: "Beat".to_owned(),
-                        },
-                    }],
-                });
-            });
-            this.show_notice("Staged preview timeline suggestion batch");
+            this.show_notice("No AI changes to compare yet");
         }
     }
 }

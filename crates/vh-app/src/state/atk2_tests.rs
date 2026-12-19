@@ -596,9 +596,12 @@ fn atk2_lead_crash_while_helper_runs_must_not_handoff_to_next_specialist() {
             .unwrap();
         a.tick_background();
 
-        // Now all remaining helpers finish.
+        // Active helpers for this conversation must be cancelled immediately on lead crash.
         for (_, tx) in senders.drain() {
-            tx.send(finished_ok()).unwrap();
+            assert!(
+                tx.send(finished_ok()).is_err(),
+                "helper channel should be dropped when lead crashes mid-round"
+            );
         }
         a.tick_background();
 
@@ -1472,6 +1475,580 @@ fn atk2_sidebar_delete_dialog_must_not_count_generated_work_outputs_as_recording
             count,
             Some(0),
             "generated pipeline outputs in work/ must not be counted as user recordings in delete dialog: got {count:?}"
+        );
+    });
+}
+
+#[core::prelude::v1::test]
+fn atlas_timeout_retries_then_delivers_terminal_error() {
+    check_helper_timeout(false);
+}
+
+#[core::prelude::v1::test]
+fn w4_streaming_survives_until_idle_then_retry_hits_hard_limit() {
+    check_helper_timeout(true);
+}
+
+fn check_helper_timeout(streaming: bool) {
+    let (dir, _tmp, mut cx, handle, view) = studio_window(1200., 800., false);
+    update_app(&mut cx, handle, &view, |a, w, cx| {
+        a.mock_chat_engine = true;
+        a.ai_roles = StudioVault::new(dir.join("../studio-vault"))
+            .load_ai_team()
+            .unwrap();
+        let (_, conv) = a.seed_idea_project_for_render("Room timeout").unwrap();
+        a.sync_studio_draft(w, cx);
+        a.docked_chat_input.update(cx, |s, cx| {
+            s.set_value("Edit the transcript and add captions.", w, cx);
+        });
+        a.submit_docked_studio_chat(w, cx);
+        let id = &conv.id;
+        let lead = a.conv_active_run[id];
+        assert_eq!(a.active_runs[&lead].agent_id.as_str(), "orchestrator");
+        assert_eq!(a.steering.helpers.len(), 2);
+        let helper = *a.steering.helpers.iter().next().unwrap();
+        let mut senders = std::collections::HashMap::new();
+        for run in a.active_runs.values_mut() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            run.handle.rx = rx;
+            senders.insert(run.run_id, tx);
+        }
+        let expired =
+            Instant::now().checked_sub(Duration::from_secs(vh_runtime::protocol::timeout_secs() + 1)).unwrap();
+        a.active_runs.get_mut(&helper).unwrap().started_at = expired;
+        let limit = vh_runtime::protocol::timeout_secs();
+        if streaming {
+            senders[&helper].send(StreamEvent::TextDelta("Editing".into())).unwrap();
+            a.tick_background();
+            assert!(a.active_runs.contains_key(&helper), "streaming helper was killed");
+            assert!(a.active_runs[&helper].streamed_text.contains("Editing"));
+        }
+        a.active_runs.get_mut(&helper).unwrap().last_output_at = expired;
+        senders[&lead].send(finished_ok()).unwrap();
+        a.tick_background();
+        assert!(a.is_conv_running(id));
+        assert_eq!(a.steering.helpers.len(), 2);
+        let retry = *a
+            .steering
+            .helpers
+            .iter()
+            .find(|k| !senders.contains_key(k))
+            .unwrap();
+        let run = a.active_runs.get_mut(&retry).unwrap();
+        let hard_limit = limit.saturating_mul(4);
+        let expected = if streaming {
+            run.started_at = Instant::now()
+                .checked_sub(Duration::from_secs(hard_limit))
+                .unwrap();
+            format!("Task timed out after {hard_limit} seconds")
+        } else {
+            run.started_at = expired;
+            run.last_output_at = expired;
+            format!("Task timed out after {limit} seconds without output")
+        };
+        for k in &a.steering.helpers {
+            if *k != retry {
+                senders[k].send(finished_ok()).unwrap();
+            }
+        }
+        a.tick_background();
+        let round = &a.rounds[id];
+        assert!(round.synthesizing);
+        assert_eq!(round.results.len(), 2);
+        let failure = round.results.iter().find(|r| r.attempt == 2).unwrap();
+        assert_eq!(failure.status, vh_runtime::protocol::TaskStatus::TimedOut);
+        assert_eq!(failure.error.as_ref().unwrap().message, expected);
+        assert!(
+            failure
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("timed out")
+        );
+        assert_eq!(a.active_runs.len(), 1);
+        a.stop_run_for_conv(id);
+        assert!(!a.is_conv_running(id));
+    });
+}
+
+fn council_app(test: impl FnOnce(&mut StudioApp, vh_ledger::ConversationRecord)) {
+    let (dir, _tmp, mut cx, handle, view) = studio_window(1200., 800., false);
+    update_app(&mut cx, handle, &view, |a, _, _| {
+        a.mock_chat_engine = true;
+        a.ai_roles = StudioVault::new(dir.join("../studio-vault"))
+            .load_ai_team()
+            .unwrap();
+        a.studio_defaults.mode = ExecutionMode::Auto;
+        let (_, mut conv) = a.seed_idea_project_for_render("Council").unwrap();
+        conv.lead_agent_id = AgentId::new("secretary");
+        conv.participants = vec![conv.lead_agent_id.clone()];
+        test(a, conv);
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_synthesis_session() {
+    council_app(|a, conv| {
+        a.queue_and_launch_team_round(&conv, "review", "@Dash review", None);
+        assert_eq!(a.active_runs.len(), 2);
+        let lead = a.conv_active_run[&conv.id];
+        let agent = a.active_runs[&lead].agent_id.clone();
+        for (&id, run) in &mut a.active_runs {
+            let (tx, rx) = std::sync::mpsc::channel();
+            run.handle.rx = rx;
+            if id == lead {
+                tx.send(StreamEvent::SessionStarted("planning".into()))
+                    .unwrap();
+            }
+            tx.send(StreamEvent::TextDelta("done".into())).unwrap();
+            tx.send(finished_ok()).unwrap();
+        }
+        a.capture_requests = Some(Vec::new());
+        a.tick_background();
+        let requests = a.capture_requests.as_ref().unwrap();
+        assert_eq!(requests.len(), 1);
+        let req = &requests[0];
+        assert_eq!(req.execution_mode, ExecutionMode::Auto);
+        assert_eq!(req.session_id, None);
+        assert_ne!(req.system_prompt, "");
+        let db = Ledger::open(&a.vault.ledger_path()).unwrap();
+        assert_eq!(
+            db.get_conversation_session(&conv.id, &agent, conv.engine)
+                .unwrap(),
+            None
+        );
+        assert!(
+            db.list_messages(&conv.id)
+                .unwrap()
+                .iter()
+                .all(|m| m.session_id.is_none())
+        );
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_helper_session_isolation() {
+    council_app(|a, conv| {
+        let vega = AgentId::new("editor");
+        let dash = AgentId::new("producer");
+        {
+            let mut db = Ledger::open(&a.vault.ledger_path()).unwrap();
+            db.upsert_conversation_session(&conv.id, &vega, conv.engine, "auto-vega")
+                .unwrap();
+        }
+        // Check 1: ReadOnly helper must not resume a specialist's stored Auto session.
+        a.rounds.insert(
+            conv.id.clone(),
+            vh_runtime::protocol::RoundBarrier::new(
+                "id",
+                "secretary",
+                "review",
+                &["editor".into()],
+            ),
+        );
+        a.capture_requests = Some(Vec::new());
+        a.launch_specialist(&conv, &vega, None);
+        let requests = a.capture_requests.take().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].execution_mode, ExecutionMode::ReadOnly);
+        assert_eq!(
+            requests[0].session_id, None,
+            "ReadOnly helper must not resume stored Auto session"
+        );
+        a.rounds.remove(&conv.id);
+
+        // Check 2: ReadOnly helpers must not overwrite or persist specialist sessions.
+        a.queue_and_launch_team_round(&conv, "review", "@Vega @Dash review", None);
+        let helpers = a.steering.helpers.clone();
+        assert_eq!(helpers.len(), 2);
+        for (&id, run) in &mut a.active_runs {
+            let (tx, rx) = std::sync::mpsc::channel();
+            run.handle.rx = rx;
+            if helpers.contains(&id) {
+                tx.send(StreamEvent::SessionStarted(format!(
+                    "ro-{}",
+                    run.agent_id.as_str()
+                )))
+                .unwrap();
+            }
+            tx.send(StreamEvent::TextDelta("done".into())).unwrap();
+            tx.send(finished_ok()).unwrap();
+        }
+        a.tick_background();
+        a.stop_run_for_conv(&conv.id);
+
+        let db = Ledger::open(&a.vault.ledger_path()).unwrap();
+        assert_eq!(
+            db.get_conversation_session(&conv.id, &vega, conv.engine)
+                .unwrap()
+                .as_deref(),
+            Some("auto-vega"),
+            "ReadOnly helper must not overwrite specialist Auto session"
+        );
+        assert_eq!(
+            db.get_conversation_session(&conv.id, &dash, conv.engine)
+                .unwrap(),
+            None,
+            "ReadOnly helper must not persist a ReadOnly session for future Auto turns"
+        );
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_overflow() {
+    council_app(|a, conv| {
+        a.steering.helpers.extend([9998, 9999]);
+        a.queue_and_launch_team_round(&conv, "review", "@Dash @Echo @Milo review", None);
+        let queued = a.pending_team_queues[&conv.id].clone();
+        assert_eq!(queued.len(), 2);
+        let lead = a.conv_active_run[&conv.id];
+        let mut keep = Vec::new();
+        for run in a.active_runs.values_mut() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            run.handle.rx = rx;
+            keep.push(tx);
+        }
+        a.steering.helpers.remove(&9998);
+        a.steering.helpers.remove(&9999);
+        a.tick_background();
+        assert!(a.active_runs.contains_key(&lead));
+        for next in queued {
+            assert!(a.active_runs.values().any(|run| run.agent_id == next));
+        }
+        assert_eq!(a.steering.helpers.len(), StudioApp::helper_limit());
+        a.stop_run_for_conv(&conv.id);
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_internal_routes() {
+    council_app(|a, conv| {
+        a.capture_requests = Some(Vec::new());
+        let helper = AgentId::new("producer");
+        a.rounds.insert(
+            conv.id.clone(),
+            vh_runtime::protocol::RoundBarrier::new(
+                "id",
+                "secretary",
+                "review",
+                &["producer".into()],
+            ),
+        );
+        a.launch_specialist(&conv, &helper, None);
+        a.rounds.get_mut(&conv.id).unwrap().synthesizing = true;
+        a.launch_native_chat_run_for_agent(
+            &conv,
+            &conv.lead_agent_id,
+            "report: export subtitles",
+            None,
+            None,
+        );
+        let requests = a.capture_requests.as_ref().unwrap();
+        assert!(requests[0].prompt.contains("producer"));
+        assert!(requests[1].prompt.contains("report: export subtitles"));
+        assert!(
+            a.route_inputs.iter().all(|s| s.is_empty() || s == "review"),
+            "{:?}",
+            a.route_inputs
+        );
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_replay() {
+    council_app(|a, _| {
+        a.duration_ms = 4000;
+        a.range_start_ms = Some(250);
+        a.range_end_ms = Some(1000);
+        a.playhead_ms = 940;
+        a.toggle_play();
+        assert_eq!(a.playhead_ms, 250);
+        a.stop_playback_streams();
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_invalid_loop() {
+    council_app(|a, _| {
+        a.duration_ms = 4000;
+        a.range_start_ms = Some(1000);
+        a.range_end_ms = Some(1000);
+        a.playhead_ms = 999;
+        a.loop_playback = true;
+        a.is_playing = true;
+        a.tick_background();
+        assert!(!a.is_playing);
+        a.toggle_play();
+        assert!(!a.is_playing);
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_leave_review() {
+    council_app(|a, conv| {
+        let slug = conv.project_slug.unwrap();
+        a.open_studio_for_project(&slug, crate::state::FilmTab::Review);
+        a.is_playing = true;
+        a.open_studio_for_project(&slug, crate::state::FilmTab::Media);
+        assert!(!a.is_playing);
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_caption_unlock() {
+    let body = include_str!("../state.rs")
+        .split("pub fn apply_caption_fixes_and_export")
+        .nth(1)
+        .unwrap()
+        .split("let mut words")
+        .next()
+        .unwrap();
+    assert!(body.contains("dir.unlock()"));
+}
+
+// Inject faults in the temporary fixture without exposing the ledger connection.
+fn council_sql(path: &std::path::Path, sql: &str) {
+    let status = std::process::Command::new("python3")
+        .args(["-c", "import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db: db.execute(sys.argv[2])"])
+        .arg(path)
+        .arg(sql)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[core::prelude::v1::test]
+fn council_delete_read_failure() {
+    council_app(|a, conv| {
+        let path = a.vault.ledger_path();
+        council_sql(&path, "UPDATE messages SET body=x'ff'");
+        let db = Ledger::open(&path).unwrap();
+        assert!(db.list_messages(&conv.id).is_err());
+        a.delete_conversation_with_undo(&conv.id);
+        assert!(
+            db.list_conversations()
+                .unwrap()
+                .iter()
+                .any(|c| c.id == conv.id)
+        );
+        assert!(a.pending_delete.is_none());
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_undo_retry() {
+    council_app(|a, conv| {
+        a.delete_conversation_with_undo(&conv.id);
+        let path = a.vault.ledger_path();
+        let backup = path.with_extension("backup");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        a.status_notice = None;
+        a.undo_delete_conversation();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(backup, &path).unwrap();
+        assert!(a.pending_delete.is_some());
+        assert!(a.status_notice.is_some());
+
+        council_sql(&path, "CREATE TRIGGER fail_restore BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+        a.status_notice = None;
+        a.undo_delete_conversation();
+        assert!(a.pending_delete.is_some());
+        assert!(a.status_notice.is_some());
+        council_sql(&path, "DROP TRIGGER fail_restore");
+        a.undo_delete_conversation();
+        assert!(a.pending_delete.is_none());
+        assert!(
+            !Ledger::open(&path)
+                .unwrap()
+                .list_messages(&conv.id)
+                .unwrap()
+                .is_empty()
+        );
+    });
+}
+
+#[core::prelude::v1::test]
+fn w4_undo_preserves_sessions_and_contexts() {
+    council_app(|a, conv| {
+        let path = a.vault.ledger_path();
+        let agent = AgentId::new("editor");
+        let msg_id = {
+            let mut db = Ledger::open(&path).unwrap();
+            db.upsert_conversation_session(&conv.id, &agent, conv.engine, "sess-keep")
+                .unwrap();
+            let msg = db
+                .append_message_with_context(
+                    vh_ledger::NewMessageParams {
+                        conversation_id: conv.id.clone(),
+                        role: MessageRole::User,
+                        agent_id: None,
+                        body: "with context".into(),
+                        thinking: vec![],
+                        tool_steps: vec![],
+                        changed_files: vec![],
+                        artifact_cards: vec![],
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        duration_ms: 0,
+                        session_id: None,
+                        status: MessageStatus::Completed,
+                        attachments: vec![],
+                    },
+                    Some(&serde_json::json!({ "system_prompt_chars": 42 })),
+                )
+                .unwrap();
+            msg.id
+        };
+        a.delete_conversation_with_undo(&conv.id);
+        a.undo_delete_conversation();
+        let db = Ledger::open(&path).unwrap();
+        assert_eq!(
+            db.get_conversation_session(&conv.id, &agent, conv.engine)
+                .unwrap()
+                .as_deref(),
+            Some("sess-keep"),
+            "Undo must restore cascaded conversation_sessions"
+        );
+        let ctx: serde_json::Value = db
+            .message_context(&msg_id)
+            .unwrap()
+            .expect("Undo must restore cascaded message_contexts");
+        assert_eq!(ctx["system_prompt_chars"], 42);
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_archive_only() {
+    use crate::state::sidebar::Action;
+    council_app(|a, conv| {
+        let slug = conv.project_slug.unwrap();
+        a.project_action(&slug, Action::Archive);
+        let archived = a.vault.root().join("Projects/Archived");
+        std::fs::create_dir_all(&archived).unwrap();
+        std::fs::rename(a.vault.project_dir(&slug), archived.join(slug.as_str())).unwrap();
+        a.status_notice = None;
+        a.project_action(&slug, Action::Restore);
+        assert!(a.sidebar.info[&slug].archived);
+        assert!(a.status_notice.is_some());
+    });
+}
+
+#[core::prelude::v1::test]
+fn council_media_stamps() {
+    council_app(|a, conv| {
+        crate::jobs::STAMP_COUNT.set(0);
+        a.submit_timeline_media(
+            &conv.project_slug.unwrap(),
+            (0..6)
+                .map(|i| {
+                    (
+                        i.to_string(),
+                        a.vault.root().join(format!("{}.mp4", i % 2)),
+                        0.,
+                        1.,
+                    )
+                })
+                .collect(),
+        );
+        assert_eq!(crate::jobs::STAMP_COUNT.get(), 2);
+    });
+}
+
+#[core::prelude::v1::test]
+fn w4_title_filler() {
+    for prefix in [
+        "Hey, create for me",
+        "Hi! Please can you make for me",
+        "Hello, could you help me",
+        "Would you",
+        "Um, please",
+    ] {
+        assert_eq!(
+            StudioApp::derive_conv_title(&format!("{prefix} a short uh demo video about Clipnic")),
+            "A short demo video about Clipnic"
+        );
+    }
+    assert_ne!(StudioApp::derive_conv_title("Hello").trim(), "");
+    assert_eq!(
+        StudioApp::derive_conv_title("Highlight umpires saying hello"),
+        "Highlight umpires saying hello"
+    );
+}
+
+#[core::prelude::v1::test]
+fn w4_slider_drag_one_undo() {
+    let (_, _tmp, mut cx, handle, view) = studio_window(1600., 1000., false);
+    update_app(&mut cx, handle, &view, |a, _, _| {
+        a.seed_idea_project_for_render("Slider").unwrap();
+    });
+    prepare_preview(&mut cx, &view);
+    let (depth, scale) = update_app(&mut cx, handle, &view, |a, _, _| {
+        let clip = &a.timeline_history.current.timeline.video_clips[0];
+        a.selected_timeline_clip_id = Some(clip.clip_id.clone());
+        let scale = clip.transform.scale;
+        a.show_inspector(InspectorTab::Clip);
+        (a.timeline_history.undo_count(), scale)
+    });
+    cx.update_window(handle, |_, w, cx| {
+        w.refresh();
+        w.render_frame(cx);
+        crate::views::timeline_view::update_ui_state(|ui| ui.clip_section = Some("Scale"));
+        w.refresh();
+        w.render_frame(cx);
+        let track = crate::views::docked_chat::SCALE_TRACK.take().expect("scale slider");
+        let start = track.center();
+        let mut dispatch = |event| {
+            w.dispatch_event(event, cx);
+            w.refresh();
+            w.render_frame(cx);
+        };
+        dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: start,
+            ..Default::default()
+        }));
+        dispatch(PlatformInput::MouseDown(MouseDownEvent {
+            position: start,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }));
+        for i in 1..=20 {
+            dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(start.x + px(i as f32 * 3.), start.y),
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }));
+        }
+        dispatch(PlatformInput::MouseUp(MouseUpEvent {
+            position: point(start.x, start.y + px(40.)),
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers: Modifiers::default(),
+        }));
+        dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: start,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+    })
+    .unwrap();
+    update_app(&mut cx, handle, &view, |a, _, _| {
+        assert_eq!(a.timeline_history.undo_count(), depth + 1);
+        assert!(
+            a.timeline_history.current.timeline.video_clips[0]
+                .transform
+                .scale
+                > scale
+        );
+        a.timeline_undo();
+        assert_eq!(
+            a.timeline_history.current.timeline.video_clips[0]
+                .transform
+                .scale,
+            scale
         );
     });
 }

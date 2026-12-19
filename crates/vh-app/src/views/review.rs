@@ -496,6 +496,17 @@ pub fn render_review_tab(
     };
     set_active_timeline_project(app.selected_slug.as_ref().map(ProjectSlug::as_str));
     let ui = read_ui_state();
+    let split = app.active_section == crate::state::NavSection::Conversation && app.split_studio_open;
+    let duplicate_chat = split && !ui.transcript_panel && !app.media_bin_drawer_open
+        && effective_inspector_tab(app) == InspectorTab::Chat;
+    let show_inspector = app.inspector_open && !app.fullscreen_preview && !duplicate_chat;
+    let mut available = f32::from(window.viewport_size().width) - app.visible_sidebar_width();
+    if split {
+        available -= super::conversation::split_chat_width(available);
+    }
+    if show_inspector {
+        available -= app.inspector_width;
+    }
     let active_run = app.active_run_for_selected_project();
     let overlays_for_frame: Vec<DrawnOverlay> = app
         .overlays
@@ -538,8 +549,7 @@ pub fn render_review_tab(
                 .child(crate::views::timeline_view::render_transport_bar(
                     app,
                     app.effective_total_duration_ms(),
-                    f32::from(window.viewport_size().width) - app.visible_sidebar_width()
-                        - if app.inspector_open && !app.fullscreen_preview { app.inspector_width } else { 0. },
+                    available,
                     p,
                     cx,
                 ))
@@ -547,7 +557,7 @@ pub fn render_review_tab(
                     el.child(render_filmstrip_timeline(app, window, p, cx))
                 }),
         )
-        .when(app.inspector_open && !app.fullscreen_preview, |el| {
+        .when(show_inspector, |el| {
             el.child(render_right_inspector(app, &ui, &overlays_for_frame, p, cx))
         })
 }
@@ -832,6 +842,7 @@ fn render_video_canvas(
         .filter(|path| app.missing_media.contains(*path)).cloned();
     let stage_canvas = div()
         .id("review-video-canvas")
+        .debug_selector(|| "review-canvas".into())
         .when(ui.preview_size_mode == PreviewSizeMode::Big, |el| {
             el.size_full().min_h_0()
         })
@@ -1070,10 +1081,20 @@ fn render_video_canvas(
                                 .child("No video frame loaded"),
                         )
                         .child(
+                            borderless_trigger("stage-import", true, p)
+                                .debug_selector(|| "stage-import".into())
+                                .child("Import footage")
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.trigger_import();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
                             div()
                                 .text_size(px(12.0))
                                 .text_color(p.text_muted)
-                                .child("Choose ... next to the title, then Import, or drop media into the timeline."),
+                                .child("Or drop media into the timeline."),
                         ),
                     )
                 })
@@ -1614,15 +1635,22 @@ fn render_video_canvas(
 
 fn render_tool_strip(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> Div {
     let mut tools = div()
+        .debug_selector(|| "annotate-strip".into())
+        .w_full()
+        .min_w_0()
+        .min_h(px(36.))
+        .px(px(2.))
+        .py(px(3.))
         .h_flex()
+        .flex_wrap()
         .items_center()
         .flex_shrink_0()
-        .min_w_0()
         .gap(px(1.5));
     for tool in DrawTool::PRIMARY {
         let active = app.active_tool == tool;
         tools = tools.child(
             borderless_trigger(SharedString::from(format!("rev-tool-{tool:?}")), active, p)
+                .debug_selector(move || format!("rev-tool-{tool:?}"))
                 .focusable().tab_stop(true)
                 .flex_shrink_0()
                 .whitespace_nowrap()
@@ -1646,11 +1674,12 @@ fn render_tool_strip(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -
         );
     }
 
-    tools = tools
-        .child(div().w(px(1.0)).h(px(12.0)).mx(px(2.5)).bg(p.hairline))
+    tools
         .child(
             div()
                 .id("rev-color-dot").focusable().tab_stop(true)
+                .debug_selector(|| "rev-color-dot".into())
+                .flex_shrink_0()
                 .size(px(14.0))
                 .mx(px(3.0))
                 .rounded_full()
@@ -1667,20 +1696,7 @@ fn render_tool_strip(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -
                     };
                     cx.notify();
                 })),
-        );
-
-    div()
-        .h(px(36.0))
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .h_flex()
-        .items_center()
-        .justify_between()
-        .gap(px(4.0))
-        .px(px(2.0))
-        .overflow_hidden()
-        .child(tools)
+        )
 }
 
 type TranscriptAction = (&'static str, fn(&mut StudioApp));
@@ -1966,6 +1982,7 @@ fn render_chat_inspector_body(
     let send_overlays = frame_overlays.to_vec();
 
     div()
+        .debug_selector(|| "right-chat".into())
         .flex_1()
         .min_h_0()
         .w_full()
@@ -3140,13 +3157,7 @@ fn render_shots(
         .into_any_element()
 }
 
-fn render_right_inspector(
-    app: &StudioApp,
-    ui: &TimelineUiState,
-    frame_overlays: &[DrawnOverlay],
-    p: Palette,
-    cx: &mut Context<StudioApp>,
-) -> Div {
+fn effective_inspector_tab(app: &StudioApp) -> InspectorTab {
     let has_clip = app
         .timeline_history
         .current
@@ -3154,11 +3165,21 @@ fn render_right_inspector(
         .video_clips
         .iter()
         .any(|clip| Some(&clip.clip_id) == app.selected_timeline_clip_id.as_ref());
-    let tab = if app.inspector_tab == InspectorTab::Clip && !has_clip {
+    if app.inspector_tab == InspectorTab::Clip && !has_clip {
         InspectorTab::Chat
     } else {
         app.inspector_tab
-    };
+    }
+}
+
+fn render_right_inspector(
+    app: &StudioApp,
+    ui: &TimelineUiState,
+    frame_overlays: &[DrawnOverlay],
+    p: Palette,
+    cx: &mut Context<StudioApp>,
+) -> Div {
+    let tab = effective_inspector_tab(app);
     let chat = tab == InspectorTab::Chat && !ui.transcript_panel && !app.media_bin_drawer_open;
     let body = if app.media_bin_drawer_open {
         render_media_bin_drawer(app, p, cx).into_any_element()
@@ -3231,10 +3252,12 @@ fn render_right_inspector(
                         |el| {
                             el.child(
                                 borderless_trigger("libraries", false, p)
+                                    .debug_selector(|| "files-libraries".into())
                                     .focusable()
                                     .tab_stop(true)
                                     .child("Libraries")
                                     .on_click(cx.listener(|app, _, _, cx| {
+                                        app.stop_playback_streams();
                                         app.film_tab = crate::state::FilmTab::Media;
                                         cx.notify();
                                     })),

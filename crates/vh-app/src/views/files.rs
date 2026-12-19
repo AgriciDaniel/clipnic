@@ -358,6 +358,7 @@ pub fn render_files_inspector_panel(
                     .child(
                         div()
                             .h_flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap(px(4.0))

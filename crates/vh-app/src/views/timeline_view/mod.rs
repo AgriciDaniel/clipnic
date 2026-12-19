@@ -1258,6 +1258,9 @@ pub fn render_filmstrip_timeline(
                                                 app, &ui, dur_f, p, cx,
                                             ))
                                         })
+                                        .when(app.range_start_ms.is_some() || app.range_end_ms.is_some(), |stack| {
+                                            stack.child(ruler::render_range(app, dur_f, p))
+                                        })
                                         // Shared inset overlay for magnetic snap guide + full-height playhead
                                         .child(
                                             div()

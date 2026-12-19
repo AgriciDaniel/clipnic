@@ -95,7 +95,7 @@ pub fn detect_black_and_frozen_frames(path: &Path) -> Result<VisualQcFindings, M
 
     let out = crate::media_output(
         Command::new("ffmpeg")
-            .args(["-nostdin", "-hide_banner", "-i"])
+            .args(["-nostdin", "-nostats", "-hide_banner", "-i"])
             .arg(path)
             .args([
                 "-vf",
@@ -106,6 +106,7 @@ pub fn detect_black_and_frozen_frames(path: &Path) -> Result<VisualQcFindings, M
                 "-",
             ])
             .stdin(Stdio::null()),
+        "ffmpeg visual qc",
     )?;
 
     if !out.status.success() {

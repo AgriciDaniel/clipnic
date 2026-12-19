@@ -66,6 +66,11 @@ pub fn render_studio_chat_empty(_app: &StudioApp, p: Palette, _cx: &mut Context<
         )
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SCALE_TRACK: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+}
+
 type SliderSetter = Rc<dyn Fn(&mut StudioApp, f32)>;
 
 /// Interactive horizontal scrub slider with visible WCAG AA rail, protruding neutral detent tick,
@@ -162,7 +167,7 @@ fn scrub_slider(
                         let w = f32::from(b.size.width).max(1.0);
                         let f = ((f32::from(ev.position.x) - f32::from(b.origin.x)) / w)
                             .clamp(0.0, 1.0);
-                        set_click(this, f);
+                        this.scrub_slider(id, true, |app| set_click(app, f));
                         cx.notify();
                     }),
                 )
@@ -174,9 +179,17 @@ fn scrub_slider(
                     let w = f32::from(b.size.width).max(1.0);
                     let f = ((f32::from(ev.position.x) - f32::from(b.origin.x)) / w)
                         .clamp(0.0, 1.0);
-                    set_drag(this, f);
+                    this.scrub_slider(id, false, |app| set_drag(app, f));
                     cx.notify();
                 }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.end_slider_drag()),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.end_slider_drag()),
+                )
                 // Full visible track rail: origin-center fill for bipolar channels, left-origin for unipolar
                 .child(
                     div()
@@ -236,6 +249,10 @@ fn scrub_slider(
                     canvas(
                         move |bounds, _w, _cx| {
                             bounds_cell.set(bounds);
+                            #[cfg(test)]
+                            if id == "sl-scale" {
+                                SCALE_TRACK.set(Some(bounds));
+                            }
                         },
                         |_, (), _w, _cx| {},
                     )

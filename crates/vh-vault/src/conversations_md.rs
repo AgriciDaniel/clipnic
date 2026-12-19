@@ -221,7 +221,10 @@ pub fn render_conversation_markdown(snapshot: &ConversationMarkdownSnapshot) -> 
     if let Some(project_slug) = snapshot.project_slug.as_deref()
         && let Some(safe_slug) = sanitize_wikilink_slug(project_slug)
     {
-        let _ = writeln!(out, "- **Project:** [[Projects/{safe_slug}/PROJECT]]");
+        let _ = writeln!(
+            out,
+            "- **Project:** [[Projects/Active/{safe_slug}/PROJECT]]"
+        );
     }
     let _ = writeln!(out, "- **Lead Agent:** `{lead_agent_inline}`");
     let _ = writeln!(out, "- **Engine:** `{engine_inline}`");
@@ -727,8 +730,8 @@ mod tests {
         assert!(rendered.contains("type: \"conversation\""));
         assert!(rendered.contains("title: \"Hero \\\"Cut\\\" \\\\ v2\\nLine 2 - Final - Pass\""));
         assert!(rendered.contains("tags: [\"conversation\", \"studio-chat\"]"));
-        assert!(rendered.contains("[[Projects/launch-reelbadproj/PROJECT]]"));
-        assert!(!rendered.contains("[[Projects/.."));
+        assert!(rendered.contains("[[Projects/Active/launch-reelbadproj/PROJECT]]"));
+        assert!(!rendered.contains("[[Projects/Active/.."));
         assert!(rendered.contains("## Turn 1: User"));
         assert!(rendered.contains("## Turn 2: Assistant (director)"));
         assert!(rendered.contains("### Attachments"));
@@ -738,7 +741,7 @@ mod tests {
         // Verify valid clean project slug produces exact wikilink.
         let clean = sample_snapshot("conv_01CLEAN999", "Clean Title");
         let clean_md = render_conversation_markdown(&clean);
-        assert!(clean_md.contains("[[Projects/launch-reel/PROJECT]]"));
+        assert!(clean_md.contains("[[Projects/Active/launch-reel/PROJECT]]"));
     }
 
     #[cfg(unix)]

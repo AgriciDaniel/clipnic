@@ -886,19 +886,24 @@ pub fn read_resource(state: &McpServerState, uri: &str) -> Result<ResourceConten
         });
     }
 
-    // RAG citations carry the vault-relative template path directly.
-    if let Some(rest) = uri.strip_prefix("vault://notes/").or_else(|| {
-        uri.strip_prefix("vault://")
-            .filter(|path| path.starts_with("Templates/"))
-    }) {
+    // Keep the original citation URI in the response, including the heading.
+    let base = uri.split_once('#').map_or(uri, |(path, _)| path);
+    let target_rel = if let Some(rest) = base.strip_prefix("vault://notes/") {
         let rel = normalize_safe_rel_path(rest)?;
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         let allowed_top = ["wiki/", "Skills/", "Workflows/", "AI Team/", "Templates/"];
-        let target_rel = if allowed_top.iter().any(|p| rel_str.starts_with(p)) {
+        Some(if allowed_top.iter().any(|p| rel_str.starts_with(p)) {
             rel
         } else {
             PathBuf::from("wiki").join(&rel)
-        };
+        })
+    } else {
+        base.strip_prefix("vault://")
+            .filter(|path| vh_vault::classify_trust_tier(path) == vh_vault::TrustTier::TrustedStudio)
+            .map(normalize_safe_rel_path)
+            .transpose()?
+    };
+    if let Some(target_rel) = target_rel {
         let mime_type =
             note_mime_type(&target_rel).ok_or(ResourceError::InvalidUri("invalid_uri"))?;
         let text = read_regular_file_bounded(root, &target_rel, MAX_RESOURCE_BYTES)?;

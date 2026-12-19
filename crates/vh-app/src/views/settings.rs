@@ -91,6 +91,12 @@ pub(crate) struct HarnessStatus {
 /// Concise display preview for the Studio Skill Installer card (clipboard payloads still carry the resolved binary path).
 const STUDIO_SKILL_INSTALL_PREVIEW: &str = "clipnic install --target all";
 
+const CONNECT_TITLE: &str = "Connect desktop AI apps (MCP stdio)";
+
+const CONFIG_HINT: &str = "Copyable client config (read-only). Clipnic never edits your config files automatically.";
+
+const CHAT_TOOLS: &str = "Give built-in AI chats Studio tools (MCP)";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConnectAgentSnippets {
     claude_cli: String,
@@ -1056,6 +1062,28 @@ fn render_defaults_card(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>
                 ),
         )
         .child(engines)
+        .when(d.engine == EngineKind::Codex, |el| {
+            el.when_some(vh_runtime::models::codex_info(), |el, info| {
+                let text = format!("{} · {}", info.version, info.path.display());
+                let tip = text.clone();
+                el.child(row(
+                    "Codex CLI",
+                    div().min_w_0().flex_1().overflow_hidden().child(
+                        div()
+                            .id("settings-codex-cli")
+                            .min_w_0()
+                            .pt(px(5.0))
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(p.text_secondary)
+                            .tooltip(move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                            .child(text),
+                    ),
+                ))
+            })
+        })
         .child(models)
         .when(!choices.is_empty(), |el| el.child(efforts_row))
         .child(freedom)
@@ -1499,7 +1527,8 @@ fn render_advanced(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> 
                     .child("Copy a key to save it in a private, unencrypted file outside the vault."))
                 .child(api_key_row(vh_core::api_keys::Provider::Pexels, p, cx))
                 .child(api_key_row(vh_core::api_keys::Provider::Veo, p, cx))
-                .children(app.studio_doctor.pillars.iter().enumerate().map(|(idx, pillar)| {
+                .children(readiness_order(&app.studio_doctor.pillars).into_iter().enumerate().map(|(idx, index)| {
+                    let pillar = &app.studio_doctor.pillars[index];
                     doctor_row(pillar, idx + 1 == pillar_count, p, cx)
                 })),
         )
@@ -1730,7 +1759,7 @@ fn render_connect_your_agent_card(
                                 .text_size(px(14.0))
                                 .font_semibold()
                                 .text_color(p.text)
-                                .child("Connect your agent"),
+                                .child(CONNECT_TITLE),
                         )
                         .child(
                             div()
@@ -1792,9 +1821,7 @@ fn render_connect_your_agent_card(
                         .min_w_0()
                         .text_size(px(11.5))
                         .text_color(p.text_secondary)
-                        .child(
-                            "Read-only snippet. Clipnic never edits your agent config files automatically.",
-                        ),
+                        .child(CONFIG_HINT),
                 ),
         )
         // Auto-attach Studio MCP toggle + 1-click Install Studio Skill
@@ -1824,7 +1851,7 @@ fn render_connect_your_agent_card(
                                         .text_size(px(12.5))
                                         .font_medium()
                                         .text_color(p.text)
-                                        .child("Auto-attach Studio MCP to internal chats"),
+                                        .child(CHAT_TOOLS),
                                 )
                                 .child(
                                     div()
@@ -1837,14 +1864,14 @@ fn render_connect_your_agent_card(
                         )
                         .child(on_activate(
                             monochrome_toggle("set-mcp-auto-attach", auto_attach, p)
-                                .aria_label("Auto-attach Studio MCP to internal chats"),
+                                .aria_label(CHAT_TOOLS),
                             cx,
                             |this, _w, cx| {
                                 let next = !this.chat_routing_settings.attach_studio_mcp_per_run;
                                 this.show_notice(if next {
-                                    "Auto-attach Studio MCP enabled for internal chats"
+                                    "Built-in chats can now use Studio tools"
                                 } else {
-                                    "Auto-attach Studio MCP paused for internal chats"
+                                    "Studio tools paused for built-in chats"
                                 });
                                 this.toggle_mcp_auto_attach();
                                 cx.notify();
@@ -2364,6 +2391,15 @@ fn api_key_row(
         ))
 }
 
+fn readiness_order(pillars: &[PillarCheck]) -> Vec<usize> {
+    let mut indices: Vec<_> = (0..pillars.len()).collect();
+    indices.sort_by_key(|&i| {
+        let check = &pillars[i];
+        (check.ok && !check.checking, check.checking)
+    });
+    indices
+}
+
 fn doctor_row(
     pillar: &PillarCheck,
     is_last: bool,
@@ -2449,7 +2485,29 @@ fn doctor_row(
 
 #[cfg(test)]
 mod tests {
+    #[::core::prelude::v1::test]
+    fn w4_advanced_creator_labels() {
+        assert_eq!(super::CONNECT_TITLE, "Connect desktop AI apps (MCP stdio)");
+        assert!(super::CONFIG_HINT.starts_with("Copyable client config (read-only)"));
+        assert_eq!(
+            super::CHAT_TOOLS,
+            "Give built-in AI chats Studio tools (MCP)"
+        );
+    }
+
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn council_readiness() {
+        let checks = [true, false, true, false].map(|ok| super::PillarCheck {
+            name: String::new(),
+            links: &[],
+            ok,
+            checking: false,
+            detail: String::new(),
+        });
+        assert_eq!(super::readiness_order(&checks), [1, 3, 0, 2]);
+    }
 
     #[::core::prelude::v1::test]
     fn jev_discloses_inactive_switch() {
