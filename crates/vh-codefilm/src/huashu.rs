@@ -3338,6 +3338,15 @@ pub(crate) fn spawn_and_wait_bounded_labeled(
     timeout: Duration,
     label: &str,
 ) -> Result<Output, CodeFilmError> {
+    spawn_and_wait_bounded_cancelable(cmd, timeout, label, None)
+}
+
+pub(crate) fn spawn_and_wait_bounded_cancelable(
+    cmd: &mut Command,
+    timeout: Duration,
+    label: &str,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Output, CodeFilmError> {
     // Do not set `process_group(0)` on `bwrap` because `bwrap --new-session` calls `setsid()`,
     // which returns EPERM if the child is already a process group leader (`bwrap` already runs
     // `--unshare-pid --die-with-parent`, so killing `bwrap` tears down its entire PID namespace).
@@ -3387,6 +3396,12 @@ pub(crate) fn spawn_and_wait_bounded_labeled(
                     return Err(CodeFilmError::Io(err));
                 }
             }
+        }
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            kill_child_process_tree(&mut child, use_pgroup);
+            drop(stdout_handle);
+            drop(stderr_handle);
+            return Err(CodeFilmError::RenderFailed(format!("{label} cancelled")));
         }
         if start.elapsed() >= timeout {
             kill_child_process_tree(&mut child, use_pgroup);

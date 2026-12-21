@@ -187,7 +187,7 @@ Skip anything you don't use. The studio skill installer supplies none of these e
 
 ## Optional Sculta 3D modeling
 
-[Sculta v0.4.7](https://github.com/wrong-nebula/sculta/releases/tag/v0.4.7) builds watertight 3D models, 4-view previews, dimensioned SVG blueprints, and zero-GPU animated 3D MP4 clips (`clipnic sculta render-video` / MCP `sculta_action="render_video"`) locally. Approve the install first, then run:
+[Sculta v0.4.7](https://github.com/wrong-nebula/sculta/releases/tag/v0.4.7) builds watertight 3D models, 4-view previews, dimensioned SVG blueprints, and zero-GPU animated 3D MP4 clips (`clipnic sculta render-video` / MCP `sculta_action="render_video"`, up to `duration * fps <= 600` frames, requires FFmpeg with `libx264`) locally. Approve the install first, then run:
 
 ```bash
 clipnic sculta install

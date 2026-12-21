@@ -1,7 +1,9 @@
 //! External Sculta CLI adapter. No engine code is linked into Clipnic.
 use crate::{
     CodeFilmError,
-    huashu::{confine_project_path, spawn_and_wait_bounded_labeled},
+    huashu::{
+        confine_project_path, spawn_and_wait_bounded_cancelable, spawn_and_wait_bounded_labeled,
+    },
     sanitized_command,
 };
 use serde::{Deserialize, Serialize};
@@ -12,7 +14,8 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::Duration,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 use vh_core::compat;
 
@@ -84,6 +87,7 @@ pub struct ScultaInspectResult {
     pub non_manifold_edges: u64,
     pub raw_json: serde_json::Value,
     pub summary_text: String,
+    pub warnings: Vec<String>,
 }
 /// Release archive and checksum location for the selected target.
 #[derive(Debug, Clone, Serialize)]
@@ -93,7 +97,7 @@ pub struct ScultaReleaseAsset {
     pub sha256_file_name: &'static str,
     pub download_url: String,
     pub sha256_url: String,
-    pub pinned_sha256: Option<&'static str>,
+    pub pinned_sha256: &'static str,
 }
 /// Animated 3D video render settings using Sculta's pure-Rust software camera renderer and `FFmpeg`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -224,6 +228,47 @@ fn choice(
 fn run(cmd: &mut Command, seconds: u64) -> Result<Output, CodeFilmError> {
     spawn_and_wait_bounded_labeled(cmd, Duration::from_secs(seconds.min(3600)), "sculta")
 }
+fn run_bounded_cancelable(
+    cmd: &mut Command,
+    timeout: Duration,
+    label: &str,
+    cancel: Option<&AtomicBool>,
+) -> Result<Output, CodeFilmError> {
+    spawn_and_wait_bounded_cancelable(
+        cmd,
+        timeout.min(Duration::from_secs(3600)),
+        label,
+        cancel,
+    )
+}
+fn remaining_budget(deadline: Instant, cap: Duration, label: &str) -> Result<Duration, CodeFilmError> {
+    let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+        return Err(CodeFilmError::RenderFailed(format!(
+            "{label} timed out (overall job deadline exceeded)"
+        )));
+    };
+    if rem.is_zero() {
+        return Err(CodeFilmError::RenderFailed(format!(
+            "{label} timed out (overall job deadline exceeded)"
+        )));
+    }
+    Ok(rem.min(cap))
+}
+fn ffmpeg_has_libx264() -> bool {
+    let mut cmd = sanitized_command("ffmpeg", Path::new("."));
+    cmd.args(["-hide_banner", "-encoders"]);
+    let Ok(out) = spawn_and_wait_bounded_labeled(&mut cmd, Duration::from_secs(5), "ffmpeg") else {
+        return false;
+    };
+    out.status.success() && String::from_utf8_lossy(&out.stdout).contains("libx264")
+}
+fn verify_staged_file(path: &Path, err_msg: &str) -> Result<(), CodeFilmError> {
+    let meta = fs::symlink_metadata(path).map_err(|_| reject(err_msg))?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(reject(err_msg));
+    }
+    Ok(())
+}
 fn text_output(cmd: &mut Command) -> Result<String, CodeFilmError> {
     let out = run(cmd, 30)?;
     if !out.status.success() {
@@ -241,7 +286,10 @@ struct Response {
     warnings: Vec<String>,
 }
 fn json_output(cmd: &mut Command, seconds: u64) -> Result<Response, CodeFilmError> {
-    let out = run(cmd, seconds)?;
+    json_output_bounded(cmd, Duration::from_secs(seconds.min(3600)))
+}
+fn json_output_bounded(cmd: &mut Command, timeout: Duration) -> Result<Response, CodeFilmError> {
+    let out = run_bounded_cancelable(cmd, timeout, "sculta", None)?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     let json: Value = match serde_json::from_slice(&out.stdout) {
         Ok(value) => value,
@@ -365,6 +413,9 @@ impl ScultaAdapter {
         if !self.sculta_mcp_bin.as_ref().is_some_and(|p| p.is_file()) {
             notes.push("Optional sculta-mcp unavailable".into());
         }
+        if !ffmpeg_has_libx264() {
+            notes.push("FFmpeg libx264 encoder unavailable (required for render-video)".into());
+        }
         ScultaDoctorReport {
             ready,
             version,
@@ -449,12 +500,14 @@ impl ScultaAdapter {
         outputs.push((staged_script.clone(), input));
         let r = json_output(cmd.arg(staged_script), opts.timeout_secs)?;
         if r.ok {
+            let mut verified = Vec::with_capacity(outputs.len());
             for (from, to) in outputs {
-                let meta = fs::symlink_metadata(&from)?;
-                if !meta.is_file() || meta.len() == 0 {
-                    return Err(reject("Missing Sculta artifact"));
-                }
-                fs::rename(from, confine_project_path(&root, &to)?)?;
+                verify_staged_file(&from, "Missing Sculta artifact")?;
+                let confined = confine_project_path(&root, &to)?;
+                verified.push((from, confined));
+            }
+            for (from, to) in verified {
+                fs::rename(from, to)?;
             }
         }
         Ok(ScultaEvalResult {
@@ -524,6 +577,7 @@ impl ScultaAdapter {
             non_manifold_edges: facts["non_manifold_edges"].as_u64().unwrap_or_default(),
             raw_json: r.json,
             summary_text: r.summary,
+            warnings: r.warnings,
         })
     }
     /// Render an animated 3D video (camera sweep and/or parametric `t` motion) directly
@@ -561,6 +615,12 @@ impl ScultaAdapter {
         if frame_count > 600 {
             return Err(reject("Sculta render_video frame_count exceeds 600 frame cap"));
         }
+        if !ffmpeg_has_libx264() {
+            return Err(CodeFilmError::RenderFailed(
+                "FFmpeg with libx264 encoder is required for Sculta render-video".into(),
+            ));
+        }
+        let deadline = Instant::now() + Duration::from_secs(opts.timeout_secs.clamp(1, 3600));
         let root = confine_project_path(project_root, Path::new("."))?;
         let asset_dir = confine_project_path(&root, &Path::new("work/3d").join(&slug))?;
         fs::create_dir_all(&asset_dir)?;
@@ -594,7 +654,8 @@ impl ScultaAdapter {
             .arg("--size")
             .arg("512")
             .arg(&frame0_script_path);
-        let pre = json_output(&mut pre_cmd, opts.timeout_secs.min(60))?;
+        let pre_budget = remaining_budget(deadline, Duration::from_secs(60), "sculta render_video")?;
+        let pre = json_output_bounded(&mut pre_cmd, pre_budget)?;
         let duration_ms = u64::from(frame_count) * 1000 / u64::from(opts.fps);
         if !pre.ok {
             return Ok(ScultaVideoResult {
@@ -616,15 +677,21 @@ impl ScultaAdapter {
             });
         }
 
-        let (center, radius) = extract_scene_bounds(&pre.json);
-        let fov_rad = opts.fov_y_degrees.to_radians();
-        let base_dist = (radius / (fov_rad * 0.5).sin()).max(radius * 1.8) * 0.94;
+        let mut warnings = pre.warnings;
+        let (center, radius, found_bounds) = extract_scene_bounds(&pre.json);
+        if !found_bounds {
+            warnings.push(
+                "Scene bounds missing from Sculta eval JSON; using fallback framing (center=[0,0,0], radius=1.0)"
+                    .into(),
+            );
+        }
+        let base_dist = compute_base_camera_distance(radius, opts.fov_y_degrees, width, height);
 
-        // Step 2: Render all frames in parallel with bounded concurrency.
+        // Step 2: Render all frames in parallel with bounded concurrency, shared deadline, and fast cancellation.
         let workers = std::thread::available_parallelism()
             .map_or(4, |n| n.get().clamp(1, 8))
             .min(frame_count as usize);
-        let per_frame_timeout = opts.timeout_secs.clamp(10, 60);
+        let per_frame_cap = Duration::from_secs(opts.timeout_secs.clamp(1, 60));
         let use_parametric = script_uses_anim_vars(script);
         let shared_script = if use_parametric {
             None
@@ -632,21 +699,23 @@ impl ScultaAdapter {
             Some(frame0_script_path.clone())
         };
         let next_idx = std::sync::atomic::AtomicU32::new(0);
+        let abort = AtomicBool::new(false);
         let first_err: std::sync::Mutex<Option<CodeFilmError>> = std::sync::Mutex::new(None);
         let stage_dir = &stage.0;
 
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 let next_idx = &next_idx;
+                let abort = &abort;
                 let first_err = &first_err;
                 let shared_script = shared_script.as_ref();
                 let root = &root;
                 scope.spawn(move || {
                     loop {
-                        if first_err.lock().is_ok_and(|g| g.is_some()) {
+                        if abort.load(Ordering::Relaxed) {
                             break;
                         }
-                        let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
                         if idx >= frame_count {
                             break;
                         }
@@ -675,7 +744,10 @@ impl ScultaAdapter {
                             let p = stage_dir.join(format!("frame_{idx:05}.sculta"));
                             let src = prepend_anim_vars(script, u, idx, opts.fps);
                             if let Err(err) = fs::write(&p, src) {
-                                if let Ok(mut g) = first_err.lock() {
+                                abort.store(true, Ordering::Relaxed);
+                                if let Ok(mut g) = first_err.lock()
+                                    && g.is_none()
+                                {
                                     *g = Some(err.into());
                                 }
                                 break;
@@ -683,12 +755,20 @@ impl ScultaAdapter {
                             p
                         };
                         if let Err(err) = fs::write(&cam_path, cam_json) {
-                            if let Ok(mut g) = first_err.lock() {
+                            abort.store(true, Ordering::Relaxed);
+                            if let Ok(mut g) = first_err.lock()
+                                && g.is_none()
+                            {
                                 *g = Some(err.into());
                             }
                             break;
                         }
                         let res = (|| -> Result<(), CodeFilmError> {
+                            let budget = remaining_budget(
+                                deadline,
+                                per_frame_cap,
+                                "sculta render_video",
+                            )?;
                             let mut cmd = self.command(root, "render")?;
                             choice(
                                 &mut cmd,
@@ -710,7 +790,12 @@ impl ScultaAdapter {
                                 .arg("--out")
                                 .arg(&png_path)
                                 .arg(&frame_script_path);
-                            let out = run(&mut cmd, per_frame_timeout)?;
+                            let out = run_bounded_cancelable(
+                                &mut cmd,
+                                budget,
+                                "sculta render",
+                                Some(abort),
+                            )?;
                             if !out.status.success() {
                                 return Err(CodeFilmError::RenderFailed(format!(
                                     "sculta render frame {idx} failed (exit {:?}): {}",
@@ -718,13 +803,11 @@ impl ScultaAdapter {
                                     String::from_utf8_lossy(&out.stderr).trim()
                                 )));
                             }
-                            let meta = fs::symlink_metadata(&png_path)?;
-                            if !meta.is_file() || meta.len() == 0 {
-                                return Err(reject("Missing rendered Sculta frame PNG"));
-                            }
+                            verify_staged_file(&png_path, "Missing rendered Sculta frame PNG")?;
                             Ok(())
                         })();
                         if let Err(err) = res {
+                            abort.store(true, Ordering::Relaxed);
                             if let Ok(mut g) = first_err.lock()
                                 && g.is_none()
                             {
@@ -740,7 +823,8 @@ impl ScultaAdapter {
             return Err(err);
         }
 
-        // Step 3: Encode PNG sequence to broadcast-ready H.264 yuv420p MP4 via FFmpeg.
+        // Step 3: Encode PNG sequence to broadcast-ready BT.709 H.264 yuv420p MP4 via FFmpeg.
+        let ff_budget = remaining_budget(deadline, Duration::from_secs(600), "sculta render_video")?;
         let staged_mp4 = stage.0.join("clip.mp4");
         let mut ff = sanitized_command("ffmpeg", &stage.0);
         ff.args([
@@ -752,6 +836,8 @@ impl ScultaAdapter {
             &opts.fps.to_string(),
             "-i",
             "frame_%05d.png",
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
             "-c:v",
             "libx264",
             "-preset",
@@ -760,37 +846,52 @@ impl ScultaAdapter {
             "18",
             "-pix_fmt",
             "yuv420p",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-color_range",
+            "tv",
             "-movflags",
             "+faststart",
         ])
         .arg(&staged_mp4);
-        let ff_out = run(&mut ff, opts.timeout_secs.clamp(30, 600))?;
+        let ff_out = run_bounded_cancelable(&mut ff, ff_budget, "ffmpeg", None)?;
         if !ff_out.status.success() {
             return Err(CodeFilmError::RenderFailed(format!(
                 "ffmpeg encode failed: {}",
                 String::from_utf8_lossy(&ff_out.stderr).trim()
             )));
         }
-        let mp4_meta = fs::symlink_metadata(&staged_mp4)?;
-        if !mp4_meta.is_file() || mp4_meta.len() == 0 {
-            return Err(reject("Missing encoded Sculta clip.mp4"));
-        }
 
-        // Step 4: Atomically promote outputs into work/3d/<asset_slug>/.
+        // Step 4: Validate every staged output before promoting into work/3d/<asset_slug>/ (clip.mp4 last).
         let staged_script_clean = stage.script(script)?;
+        let dest_preview = confine_project_path(&root, &asset_dir.join("preview.png"))?;
         let dest_script = confine_project_path(&root, &asset_dir.join("script.sculta"))?;
         let dest_mp4 = confine_project_path(&root, &asset_dir.join("clip.mp4"))?;
-        let dest_preview = confine_project_path(&root, &asset_dir.join("preview.png"))?;
-        fs::rename(&staged_mp4, &dest_mp4)?;
-        fs::rename(&staged_preview, &dest_preview)?;
-        fs::rename(&staged_script_clean, &dest_script)?;
         let dest_glb = if opts.export_glb {
             let dest = confine_project_path(&root, &asset_dir.join("scene.glb"))?;
-            fs::rename(&staged_glb, &dest)?;
+            verify_staged_file(&staged_glb, "Missing exported Sculta scene.glb")?;
             Some(dest)
         } else {
             None
         };
+        verify_staged_file(&staged_preview, "Missing Sculta preview.png")?;
+        verify_staged_file(&staged_script_clean, "Missing staged Sculta script")?;
+        verify_staged_file(&staged_mp4, "Missing encoded Sculta clip.mp4")?;
+
+        fs::rename(&staged_preview, &dest_preview)?;
+        fs::rename(&staged_script_clean, &dest_script)?;
+        if let Some(ref dest) = dest_glb {
+            fs::rename(&staged_glb, dest)?;
+        } else if let Ok(stale_glb) = confine_project_path(&root, &asset_dir.join("scene.glb"))
+            && fs::symlink_metadata(&stale_glb).is_ok_and(|m| m.is_file())
+        {
+            let _ = fs::remove_file(stale_glb);
+        }
+        fs::rename(&staged_mp4, &dest_mp4)?;
 
         Ok(ScultaVideoResult {
             ok: true,
@@ -807,7 +908,7 @@ impl ScultaAdapter {
             width,
             height,
             camera_motion: opts.camera_motion.clone(),
-            warnings: pre.warnings,
+            warnings,
         })
     }
     /// Read the installed language reference or grammar.
@@ -877,7 +978,7 @@ impl ScultaAdapter {
             sha256_file_name,
             download_url: format!("{base}/{archive_name}"),
             sha256_url: format!("{base}/{sha256_file_name}"),
-            pinned_sha256: Some(pinned_sha256),
+            pinned_sha256,
         })
     }
     /// Resolve the verified release for this host. Fail closed on unverified platforms.
@@ -993,7 +1094,7 @@ fn prepend_anim_vars(script: &str, t: f64, frame: u32, fps: u32) -> String {
     }
 }
 
-fn extract_scene_bounds(json: &Value) -> ([f64; 3], f64) {
+fn extract_scene_bounds(json: &Value) -> ([f64; 3], f64, bool) {
     let mut min_v = [f64::INFINITY; 3];
     let mut max_v = [f64::NEG_INFINITY; 3];
     if let Some(parts) = json["parts"].as_object() {
@@ -1013,7 +1114,7 @@ fn extract_scene_bounds(json: &Value) -> ([f64; 3], f64) {
         }
     }
     if !min_v[0].is_finite() || !max_v[0].is_finite() {
-        return ([0.0, 0.0, 0.0], 1.0);
+        return ([0.0, 0.0, 0.0], 1.0, false);
     }
     let center = [
         f64::midpoint(min_v[0], max_v[0]),
@@ -1024,7 +1125,15 @@ fn extract_scene_bounds(json: &Value) -> ([f64; 3], f64) {
     let dy = max_v[1] - min_v[1];
     let dz = max_v[2] - min_v[2];
     let radius = (dx * dx + dy * dy + dz * dz).sqrt() * 0.5;
-    (center, radius.max(1e-3))
+    (center, radius.max(1e-3), true)
+}
+
+fn compute_base_camera_distance(radius: f64, fov_y_degrees: f64, width: u32, height: u32) -> f64 {
+    let vfov = fov_y_degrees.to_radians();
+    let aspect = (f64::from(width) / f64::from(height.max(1))).max(0.1);
+    let hfov = 2.0 * ((vfov * 0.5).tan() * aspect).atan();
+    let limiting_fov = vfov.min(hfov);
+    (radius / (limiting_fov * 0.5).sin()).max(radius * 1.8) * 1.05
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1188,7 +1297,7 @@ mod tests {
                     .ends_with(&format!("/v0.4.7/{expected_archive}"))
             );
             assert!(asset.sha256_url.ends_with(".sha256"));
-            let pin = asset.pinned_sha256.unwrap();
+            let pin = asset.pinned_sha256;
             assert_eq!(pin.len(), 64);
             let crlf_manifest = format!(
                 "{}  other.zip\r\n{pin}  {expected_archive}\r\n",
@@ -1202,6 +1311,96 @@ mod tests {
         }
         assert!(ScultaAdapter::release_asset_for_target("linux", "x86_64", "latest").is_err());
         assert!(ScultaAdapter::release_asset_for_target("freebsd", "x86_64", "v0.4.7").is_err());
+    }
+
+    #[test]
+    fn portrait_camera_framing_uses_horizontal_fov_and_missing_bounds_warns() {
+        let landscape = compute_base_camera_distance(1.0, 35.0, 1280, 720);
+        let portrait = compute_base_camera_distance(1.0, 35.0, 608, 1080);
+        assert!(
+            portrait > landscape * 1.5,
+            "portrait={portrait} should step back farther than landscape={landscape}"
+        );
+        let (_, radius, found) = extract_scene_bounds(&serde_json::json!({"ok": true}));
+        assert!(!found);
+        assert!((radius - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn render_video_enforces_global_deadline_and_cancels_workers() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if !ffmpeg_has_libx264() {
+            eprintln!("FFmpeg libx264 unavailable, skipping mock render_video deadline test");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mock_bin = root.join("mock-sculta.sh");
+        let script_body = r#"#!/bin/sh
+cmd="$1"
+shift
+if [ "$cmd" = "eval" ]; then
+  out=""
+  render=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --out) out="$2"; shift 2 ;;
+      --render) render="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  [ -n "$out" ] && printf 'glb' > "$out"
+  [ -n "$render" ] && printf 'png' > "$render"
+  printf '{"ok":true,"parts":{"p":{"bbox_min":[0,0,0],"bbox_max":[1,1,1]}}}\n'
+  exit 0
+fi
+if [ "$cmd" = "render" ]; then
+  sleep 2
+  out=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --out) out="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  [ -n "$out" ] && printf 'png' > "$out"
+  exit 0
+fi
+exit 1
+"#;
+        fs::write(&mock_bin, script_body).unwrap();
+        fs::set_permissions(&mock_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let adapter = ScultaAdapter::with_binaries(Some(mock_bin), None, root.to_path_buf());
+        let opts = ScultaVideoOptions {
+            asset_slug: "deadline-test".into(),
+            duration_secs: 2.0,
+            fps: 12,
+            width: 320,
+            height: 256,
+            timeout_secs: 3,
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let err = adapter
+            .render_video(root, "box(1, 1, 1)", &opts)
+            .unwrap_err();
+        let elapsed = start.elapsed();
+        assert!(
+            err.to_string().contains("timed out"),
+            "expected timeout error, got: {err}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "render_video must respect 3s total deadline; took {elapsed:?}"
+        );
+        let leftover = fs::read_dir(root.join("work/3d/deadline-test"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".sculta-"))
+            .count();
+        assert_eq!(leftover, 0);
     }
 
     #[test]
@@ -1313,5 +1512,25 @@ mod tests {
         assert!(vres.video_path.as_ref().is_some_and(|p| p.is_file()));
         assert!(vres.mesh_path.as_ref().is_some_and(|p| p.is_file()));
         assert!(vres.preview_png_path.as_ref().is_some_and(|p| p.is_file()));
+
+        // Re-running with export_glb=false must clear any stale scene.glb in the same asset dir.
+        let mut no_glb_opts = vopts.clone();
+        no_glb_opts.export_glb = false;
+        let vres2 = a.render_video(root, anim_script, &no_glb_opts).unwrap();
+        assert!(vres2.ok && vres2.mesh_path.is_none(), "{vres2:?}");
+        assert!(!root.join("work/3d/spin-demo/scene.glb").exists());
+
+        // Security invariant: allow_project_imports must reject in-project symlinks escaping root.
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let secret_obj = outside.path().join("outside.obj");
+            fs::write(&secret_obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+            std::os::unix::fs::symlink(&secret_obj, root.join("sym_escape.obj")).unwrap();
+            let sym_eval = a
+                .eval_script(root, "load(\"sym_escape.obj\")", &opts)
+                .unwrap();
+            assert!(!sym_eval.ok, "symlink escape must be rejected: {sym_eval:?}");
+        }
     }
 }

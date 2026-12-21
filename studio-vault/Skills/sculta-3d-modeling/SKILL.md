@@ -3,7 +3,8 @@ name: "sculta-3d-modeling"
 category: "motion"
 engine: "sculta"
 status: "active"
-updated: "2026-12-20"
+updated: "2026-12-21"
+keywords: ["sculta", "3d", "cad", "glb", "step", "stl", "enclosure", "gear", "gears", "turntable", "parametric", "manifold", "blueprint", "mesh"]
 description: "Build and inspect a watertight Sculta-Pipe 3D model, quad preview, blueprint, or native animated 3D MP4 for a film shot."
 ---
 
@@ -14,7 +15,7 @@ description: "Build and inspect a watertight Sculta-Pipe 3D model, quad preview,
 1. Lock the silhouette, dimensions, units, visible faces and shot scale in the brief. Check [[wiki/engines/sculta]] (src-32). Use only the external GPL-3.0-or-later process. Never link crates or use .blend.
 2. Follow [[Stations/sculta.md|Sculta station]] in a fresh `work/3d/<asset>/`. Consult `sculta spec` for selectors. Name moving parts separately so Three.js `getObjectByName` or parametric `t` animation can address them.
 3. Lint with imports disabled and inspect every `findings` item (`PART_INTERSECTION`, floating gaps). Fix the source before strict scene export if contacts disagree with the design.
-4. Choose Path 1 (`render_video` via CLI or MCP) for zero-GPU animated CAD turntables and moving-part clips, or Path 2 (`eval --strict` GLB into `huashu-motion` `OM3.gltf`) for full studio PBR lighting and typography. Inspect the GLB bounds against the brief and review quad.png and plan.svg with `studio_look_at_shot`.
+4. Choose Path 1 (`render_video` via CLI or MCP, capped at `duration * fps <= 600` frames and requiring FFmpeg `libx264`) for zero-GPU animated CAD turntables and moving-part clips, or Path 2 (`eval --strict` `scene.glb` into `huashu-motion` `OM3.gltf`) for full studio PBR lighting and typography. Inspect `scene.glb` bounds against the brief and review `preview.png` and `blueprint.svg` with `studio_look_at_shot`.
 5. Obtain asset approval and pass the model, clip, preview, drawing and reports to [[Workflows/WF-31-sculta-3d-asset-to-film.md|WF-31]]. Preserve the editable source.
 
 ## Hardware Detail Checklist (for Flagship Studio Renders)

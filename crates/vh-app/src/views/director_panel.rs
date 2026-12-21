@@ -4,7 +4,7 @@
 //! - Live Design Brain Anti-Slop Carrier Gate banner (`validate_storyboard_anti_slop` + off-thread
 //!   on-disk confinement verification)
 //! - Shot-by-Shot beat strip with `+ Add Shot` and delete controls
-//! - Per-shot Engine (7 lanes), Visual Carrier (7 kinds), V2 Alpha Overlay, and 1-click Real
+//! - Per-shot Engine (8 lanes), Visual Carrier (7 kinds), V2 Alpha Overlay, and 1-click Real
 //!   Carrier File Picker backed by scanned project Media Bin assets
 //! - Higgsfield-style 6-dimension Camera, Optics & Mixed-Media Rig (`CameraBody`, `LensMm`,
 //!   `Aperture`, 11 `CameraMotionPreset` physical moves, `LightingWorld`, `MixedMediaPass`)

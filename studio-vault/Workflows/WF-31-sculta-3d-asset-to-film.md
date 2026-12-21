@@ -37,7 +37,7 @@ stage_gates:
     approval: operator_required
   - stage: polish
     owner: Lens
-    gate: "Anti-slideshow gate green, blind Lens CriticVerdict pass, EBU R 128 -14.0 LUFS verified"
+    gate: "Anti-slideshow gate green, blind Lens CriticVerdict pass, EBU R 128 -14.0 LUFS verified when audio is present (N/A for silent Path 1 clips)"
     approval: blind_critic_and_verifier
   - stage: deliver
     owner: Scout
@@ -51,7 +51,7 @@ stage_gates:
 2. Lock the hero angle, reveal beat and end frame in the storyboard. Match materials to `work/STYLE.md`.
 3. Store Sculta-Pipe, lint (`findings` clean) and inspection JSON, strict `.glb`, quad PNG and dimensioned SVG under `work/3d/<asset>/`. Stop on failed checks. Review the four views with `studio_look_at_shot` before asset sign-off.
 4. Choose the delivery path:
-   - **Path 1 (Zero-GPU native animated MP4):** Run `clipnic sculta render-video` or MCP `studio_media_tool(action="sculta", sculta_action="render_video")` with parametric `t` motion and a camera preset (`hero_arc`, `orbit`, `dolly_in`, `elevate`, `static`) to produce `work/3d/<asset>/clip.mp4` (`1280x720` or `1920x1080` H.264 `yuv420p`) plus `scene.glb` and `preview.png`.
+   - **Path 1 (Zero-GPU native animated MP4):** Run `clipnic sculta render-video` or MCP `studio_media_tool(action="sculta", sculta_action="render_video")` with parametric `t` motion and a camera preset (`hero_arc`, `orbit`, `dolly_in`, `elevate`, `static`) to produce a silent BT.709 `work/3d/<asset>/clip.mp4` (`256..=1920 x 256..=1080`, `12..=60 fps`, `duration * fps <= 600` frames, requires FFmpeg `libx264`) plus `scene.glb` and `preview.png`.
    - **Path 2 (Cinema studio PBR film):** In [[Workflows/WF-26-huashu-launch-film|huashu-motion]] (src-28), scaffold the `object-3d` template, set `data-om-signature="off"` on `#film` for clean delivery, copy `scene.glb` into `assets/`, and load it via `OM3.gltf('assets/scene.glb')` (which wraps Three.js r186 `GLTFLoader` over XHR/Blob so local `.glb` loads cleanly over `file://`). Normalize the Y-up SI-meter GLB onto `y = 0` with `THREE.Box3`, wrap named parts in local pivots for animation, drive motion from the paused GSAP timeline (`OM3.film` + `OM.space`), and check first, middle, and last frames. Alternatively use Remotion with React Three Fiber after license review. Place the resulting clip at its approved duration in the vh-edl HybridStoryboard.
-5. Check highlights, edge shimmer and motion continuity at playback speed. Run blind Lens review and verify stereo loudness at -14.0 LUFS.
+5. Check highlights, edge shimmer and motion continuity at playback speed. Run blind Lens review and verify stereo loudness at -14.0 LUFS whenever the deliverable includes audio (silent Path 1 clips skip loudness until mixed with sound).
 6. Have Scout verify full decode and SHA-256 before atomic delivery. Record source and output paths in HANDOFF.md so revisions can reuse the model.

@@ -23,7 +23,9 @@
   // Generate a true floating-point equirectangular HDR studio softbox environment.
   // Softbox radiance peaks above 1.0 (8 to 14 EV) so ACES Filmic tone mapping produces
   // genuine specular streaks on brushed aluminum, brass, copper, and glass bevels.
-  function buildFloatHdrStudioTexture(opts = {}) {
+  // Automatically checks OES_texture_float_linear and falls back to HalfFloatType (or
+  // NearestFilter) on WebGL2 drivers lacking float linear filtering.
+  function buildFloatHdrStudioTexture(renderer, opts = {}) {
     const THREE = T();
     const w = opts.width || 1024;
     const h = opts.height || 512;
@@ -94,11 +96,28 @@
       }
     }
 
-    const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+    const gl = renderer && typeof renderer.getContext === 'function' ? renderer.getContext() : null;
+    const hasFloatLinear = !gl || Boolean(gl.getExtension('OES_texture_float_linear'));
+    let tex;
+    if (hasFloatLinear) {
+      tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearFilter;
+    } else if (THREE.DataUtils && typeof THREE.DataUtils.toHalfFloat === 'function' && THREE.HalfFloatType) {
+      const half = new Uint16Array(data.length);
+      for (let i = 0; i < data.length; i++) {
+        half[i] = THREE.DataUtils.toHalfFloat(Math.min(data[i], 65504));
+      }
+      tex = new THREE.DataTexture(half, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearFilter;
+    } else {
+      tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+    }
     tex.mapping = THREE.EquirectangularReflectionMapping;
     tex.colorSpace = THREE.LinearSRGBColorSpace;
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     return tex;
   }
@@ -113,13 +132,20 @@
     stage.renderer.toneMappingExposure = opts.exposure ?? 1.08;
     const pmrem = new THREE.PMREMGenerator(stage.renderer);
     pmrem.compileEquirectangularShader();
-    const hdrTex = buildFloatHdrStudioTexture(opts);
+    const hdrTex = buildFloatHdrStudioTexture(stage.renderer, opts);
     const envRT = pmrem.fromEquirectangular(hdrTex);
-    const prevEnv = stage.scene.environment;
-    stage.scene.environment = envRT.texture;
-    if (prevEnv && prevEnv !== envRT.texture && typeof prevEnv.dispose === 'function') {
-      prevEnv.dispose();
+    if (typeof stage.disposeHdrStudioEnv === 'function') {
+      stage.disposeHdrStudioEnv();
+    } else if (stage.scene.environment && stage.scene.environment !== envRT.texture && typeof stage.scene.environment.dispose === 'function') {
+      stage.scene.environment.dispose();
     }
+    stage.scene.environment = envRT.texture;
+    stage.disposeHdrStudioEnv = () => {
+      if (stage.scene.environment === envRT.texture) {
+        stage.scene.environment = null;
+      }
+      envRT.dispose();
+    };
     if ('environmentIntensity' in stage.scene) {
       stage.scene.environmentIntensity = opts.envIntensity ?? 1.25;
     }
@@ -224,8 +250,25 @@
       const isBrushed = /machined|brushed|aluminum|steel|brass|copper|chrome|titanium|jog|dial|gear|shaft|pinion|wheel/.test(name);
       const isMatte = /rubber|foot|feet|keycap|matte|grip/.test(name);
 
+      const copyCommon = (dst) => {
+        if (mat.map) dst.map = mat.map;
+        if (mat.normalMap) {
+          dst.normalMap = mat.normalMap;
+          if (mat.normalScale) dst.normalScale.copy(mat.normalScale);
+        }
+        if (mat.emissive) dst.emissive.copy(mat.emissive);
+        if (mat.emissiveIntensity !== undefined) dst.emissiveIntensity = mat.emissiveIntensity;
+        if (mat.emissiveMap) dst.emissiveMap = mat.emissiveMap;
+        if (mat.alphaMap) dst.alphaMap = mat.alphaMap;
+        if (mat.transparent) dst.transparent = true;
+        if (mat.opacity !== undefined) dst.opacity = mat.opacity;
+        if (mat.side !== undefined) dst.side = mat.side;
+        if (mat.vertexColors) dst.vertexColors = true;
+        return dst;
+      };
+
       if (isGlass) {
-        obj.material = new THREE.MeshPhysicalMaterial({
+        obj.material = copyCommon(new THREE.MeshPhysicalMaterial({
           color: mat.color ? mat.color.clone() : new THREE.Color('#090c12'),
           metalness: 0.08,
           roughness: 0.05,
@@ -233,17 +276,17 @@
           clearcoatRoughness: 0.04,
           reflectivity: 0.95,
           envMapIntensity: envBoost * 1.4,
-        });
+        }));
         if (typeof mat.dispose === 'function') mat.dispose();
         return;
       }
 
-      const phys = new THREE.MeshPhysicalMaterial({
+      const phys = copyCommon(new THREE.MeshPhysicalMaterial({
         color: mat.color ? mat.color.clone() : new THREE.Color('#cccccc'),
         metalness: mat.metalness ?? 0.5,
         roughness: mat.roughness ?? 0.35,
         envMapIntensity: envBoost,
-      });
+      }));
 
       if (isBrushed) {
         phys.bumpMap = brushed;
@@ -268,6 +311,15 @@
       obj.material = phys;
       if (typeof mat.dispose === 'function') mat.dispose();
     });
+
+    return {
+      brushed,
+      bead,
+      dispose: () => {
+        brushed.dispose();
+        bead.dispose();
+      },
+    };
   };
 
   ScultaStudio.mountGlb = function (stage, url, opts = {}) {
@@ -293,8 +345,9 @@
       model.position.set(-center.x, -box.min.y, -center.z);
       model.updateMatrixWorld(true);
 
+      let pbrMaps = null;
       if (opts.enhancePbr !== false) {
-        ScultaStudio.enhancePbrMaterials(model, opts.pbr || {});
+        pbrMaps = ScultaStudio.enhancePbrMaterials(model, opts.pbr || {});
       }
 
       hero.add(model);
@@ -304,6 +357,8 @@
         contactShadow = makeContactShadowMesh(size.x * 1.24, size.z * 1.28, contactOpacity);
         hero.add(contactShadow);
       }
+
+      const attachedScreens = [];
 
       const wrapPivot = (nodeName) => {
         const node = model.getObjectByName(nodeName);
@@ -321,18 +376,30 @@
         return pivot;
       };
 
+      // Attach a live CanvasTexture plane directly onto `node` in node-local space so
+      // scaled models and wrapPivot()-animated lids keep the display rigidly attached.
       const attachScreenOnNode = (nodeName, canvasTexture, insetScale = 0.92, yOffset = 0.008) => {
         const node = model.getObjectByName(nodeName);
         if (!node) return null;
         hero.updateMatrixWorld(true);
-        const nBox = new THREE.Box3().setFromObject(node);
-        const nSize = nBox.getSize(new THREE.Vector3());
-        const nCenter = nBox.getCenter(new THREE.Vector3());
-        const localPos = hero.worldToLocal(
-          new THREE.Vector3(nCenter.x, nBox.max.y + yOffset, nCenter.z)
-        );
+        const invNodeWorld = node.matrixWorld.clone().invert();
+        const localBox = new THREE.Box3();
+        node.traverse((child) => {
+          if (!child.isMesh || !child.geometry) return;
+          if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+          const b = child.geometry.boundingBox.clone();
+          const toNodeLocal = invNodeWorld.clone().multiply(child.matrixWorld);
+          b.applyMatrix4(toNodeLocal);
+          localBox.union(b);
+        });
+        if (localBox.isEmpty()) return null;
+        const lSize = localBox.getSize(new THREE.Vector3());
+        const lCenter = localBox.getCenter(new THREE.Vector3());
+        const worldScale = new THREE.Vector3();
+        node.getWorldScale(worldScale);
+        const localYOffset = yOffset / Math.max(Math.abs(worldScale.y), 1e-4);
         const plane = new THREE.Mesh(
-          new THREE.PlaneGeometry(nSize.x * insetScale, nSize.z * insetScale),
+          new THREE.PlaneGeometry(lSize.x * insetScale, lSize.z * insetScale),
           new THREE.MeshBasicMaterial({
             map: canvasTexture,
             toneMapped: false,
@@ -341,12 +408,30 @@
           })
         );
         plane.rotation.x = -Math.PI / 2;
-        plane.position.copy(localPos);
-        hero.add(plane);
+        plane.position.set(lCenter.x, localBox.max.y + localYOffset, lCenter.z);
+        node.add(plane);
+        attachedScreens.push(plane);
         return plane;
       };
 
-      return { hero, model, size, scale, contactShadow, wrapPivot, attachScreenOnNode };
+      const dispose = () => {
+        if (pbrMaps && typeof pbrMaps.dispose === 'function') {
+          pbrMaps.dispose();
+        }
+        if (contactShadow) {
+          if (contactShadow.geometry) contactShadow.geometry.dispose();
+          if (contactShadow.material) {
+            if (contactShadow.material.map) contactShadow.material.map.dispose();
+            contactShadow.material.dispose();
+          }
+        }
+        for (const screen of attachedScreens) {
+          if (screen.geometry) screen.geometry.dispose();
+          if (screen.material) screen.material.dispose();
+        }
+      };
+
+      return { hero, model, size, scale, contactShadow, wrapPivot, attachScreenOnNode, dispose };
     });
 
     return { hero, ready: loaded };

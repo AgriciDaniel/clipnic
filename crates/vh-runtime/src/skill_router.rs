@@ -897,6 +897,36 @@ pub fn enrich_studio_query(user_text: &str) -> String {
             "hybrid directors cut shot by shot camera optics mixed media higgsfield".to_owned(),
         );
     }
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words
+        .iter()
+        .any(|w| matches!(*w, "sculta" | "cad" | "glb" | "stl" | "stp" | "turntable"))
+        || (words.contains(&"3d")
+            && words.iter().any(|w| {
+                matches!(
+                    *w,
+                    "model"
+                        | "models"
+                        | "modeling"
+                        | "enclosure"
+                        | "gear"
+                        | "gears"
+                        | "mesh"
+                        | "blueprint"
+                        | "parametric"
+                        | "watertight"
+                )
+            }))
+        || (words.iter().any(|w| matches!(*w, "gear" | "gears" | "enclosure"))
+            && words
+                .iter()
+                .any(|w| matches!(*w, "spur" | "meshing" | "chamfered" | "aluminum" | "mp4")))
+    {
+        additions.push("sculta 3d modeling watertight cad glb blueprint".to_owned());
+    }
 
     if additions.is_empty() {
         user_text.to_owned()
