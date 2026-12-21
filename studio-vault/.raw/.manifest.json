@@ -592,6 +592,15 @@
       "immutable": true,
       "sha256": "dd781f3b28d8782b003569c6927ffdf97358069e4d893c6fcbc5212062585d3f",
       "bytes": 2484
+    },
+    {
+      "id": "src-32",
+      "path": ".raw/sources/src-32.md",
+      "url": "https://github.com/wrong-nebula/sculta",
+      "retrieved": "2026-12-20",
+      "immutable": true,
+      "sha256": "38e8687161a8f40d6fb45d5ea10c1dbdf2ece5de8316b3e80c12d96454ee3223",
+      "bytes": 1235
     }
   ]
 }

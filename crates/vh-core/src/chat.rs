@@ -236,17 +236,19 @@ pub enum VideoEngineKind {
     TalkingHead,
     FFrames,
     Remotion21st,
+    Sculta,
     Hybrid,
 }
 
 impl VideoEngineKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::HuashuMotion,
         Self::HuashuArtMotion,
         Self::HuashuDesign,
         Self::TalkingHead,
         Self::FFrames,
         Self::Remotion21st,
+        Self::Sculta,
         Self::Hybrid,
     ];
 
@@ -258,6 +260,7 @@ impl VideoEngineKind {
             Self::TalkingHead => "talking-head",
             Self::FFrames => "fframes",
             Self::Remotion21st => "remotion-21st",
+            Self::Sculta => "sculta",
             Self::Hybrid => "hybrid",
         }
     }
@@ -279,6 +282,7 @@ impl VideoEngineKind {
             "talking-head" | "talking_head" | "recorded" | "polish" => Some(Self::TalkingHead),
             "fframes" | "rust-fframes" => Some(Self::FFrames),
             "remotion-21st" | "remotion_21st" | "remotion" | "21st" => Some(Self::Remotion21st),
+            "sculta" | "sculta-3d" | "sculta_3d" | "cad" => Some(Self::Sculta),
             "hybrid" => Some(Self::Hybrid),
             _ => None,
         }
@@ -292,6 +296,7 @@ impl VideoEngineKind {
             Self::TalkingHead => "Talking-Head / FFmpeg",
             Self::FFrames => "FFrames (Rust)",
             Self::Remotion21st => "Remotion + 21st.dev",
+            Self::Sculta => "Sculta (Pure-Rust 3D CAD)",
             Self::Hybrid => "Hybrid Compositing",
         }
     }
@@ -516,6 +521,13 @@ mod tests {
             VideoEngineKind::parse("remotion-21st"),
             Some(VideoEngineKind::Remotion21st)
         );
+        for alias in ["sculta", "sculta-3d", "sculta_3d", "cad"] {
+            assert_eq!(
+                VideoEngineKind::parse(alias),
+                Some(VideoEngineKind::Sculta),
+                "alias={alias}"
+            );
+        }
         assert_eq!(
             VideoEngineKind::parse("hybrid"),
             Some(VideoEngineKind::Hybrid)
@@ -524,7 +536,7 @@ mod tests {
 
     #[test]
     fn video_engine_kind_serde_and_display_roundtrip() {
-        assert_eq!(VideoEngineKind::ALL.len(), 7);
+        assert_eq!(VideoEngineKind::ALL.len(), 8);
         for kind in VideoEngineKind::ALL {
             let json = serde_json::to_string(&kind).expect("serialize");
             let parsed: VideoEngineKind = serde_json::from_str(&json).expect("deserialize");

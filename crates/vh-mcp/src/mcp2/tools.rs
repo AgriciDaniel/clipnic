@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
+use vh_codefilm::sculta::{
+    SCULTA_ALLOWED_CAMERA_MOTIONS, ScultaAdapter, ScultaEvalOptions, ScultaVideoOptions,
+};
 use vh_codefilm::{
     CodeFilmError, DarwinAdapter, DesignTokenSet, FFramesAdapter, FFramesPreset, HuashuAdapter,
     HuashuCommandOutput, HuashuDesignAdapter, HuashuMotionAdapter, HuashuMotionRenderOptions,
@@ -609,6 +612,7 @@ fn studio_media_tool_input_schema() -> Value {
             "type": "string",
             "enum": [
                 "probe",
+                "sculta",
                 "earshot",
                 "open_archive_search",
                 "transcript_mine",
@@ -657,6 +661,31 @@ fn studio_media_tool_input_schema() -> Value {
         "judges": { "type": "integer", "minimum": 1, "maximum": 25 }
     });
     if let Value::Object(map) = base {
+        props.extend(map);
+    }
+
+    let sculta = json!({
+        "sculta_action": {"type":"string", "enum":["doctor","eval","render_video","lint","inspect","spec"]},
+        "script": {"type":"string", "minLength":1, "maxLength":131072},
+        "asset_slug": {"type":"string", "minLength":1, "maxLength":64},
+        "unit": {"type":"string", "enum":["m","cm","mm","um","in","ft"]},
+        "export_ext": {"type":"string", "enum":vh_codefilm::sculta::SCULTA_ALLOWED_EXPORT_EXTS},
+        "render_preview": {"type":"boolean"},
+        "render_view": {"type":"string", "enum":["quad","front","back","right","left","top","iso"]},
+        "render_size": {"type":"integer", "minimum":1, "maximum":4096},
+        "draw_blueprint": {"type":"boolean"},
+        "scene": {"type":"boolean"},
+        "allow_project_imports": {"type":"boolean"},
+        "profile": {"type":"string", "enum":["general","mechanical","print"]},
+        "topic": {"type":"string", "enum":["deform","curves","uv","remesh","scene"]},
+        "gbnf": {"type":"boolean"},
+        "camera_motion": {"type":"string", "enum":SCULTA_ALLOWED_CAMERA_MOTIONS},
+        "duration_secs": {"type":"number", "minimum":0.5, "maximum":20.0},
+        "fov_y_degrees": {"type":"number", "minimum":15.0, "maximum":90.0},
+        "elevation_deg": {"type":"number", "minimum":-60.0, "maximum":80.0},
+        "export_glb": {"type":"boolean"}
+    });
+    if let Value::Object(map) = sculta {
         props.extend(map);
     }
 
@@ -768,6 +797,7 @@ pub fn public_tool_definitions() -> Vec<Value> {
                 "properties": {
                     "ok": { "type": "boolean" },
                     "ipc_live": { "type": "boolean" },
+                    "sculta": { "type": "object" },
                     "project_count": { "type": "integer", "minimum": 0 },
                     "projects": { "type": "array", "items": { "type": "object" } },
                     "vault_health": { "type": "object" },
@@ -1023,7 +1053,7 @@ pub fn public_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "studio_media_tool",
-            "description": "Run local media inspection, transcript mining, rough-cut detection, caption QC, Huashu Best One tools (huashu_motion, huashu_art, huashu_design, nuwa, darwin), hybrid_director multi-engine storyboarding and assembly, or enqueue durable MCP tasks for heavy engine operations. Transcribe returns a taskId. Use studio_task to check or cancel it.",
+            "description": "Run local media inspection, Sculta 3D modeling and video (action sculta, sculta_action doctor, eval, render_video, lint, inspect or spec), transcript mining, rough-cut detection, caption QC, Huashu Best One tools (huashu_motion, huashu_art, huashu_design, nuwa, darwin), hybrid_director multi-engine storyboarding and assembly, or enqueue durable MCP tasks for heavy engine operations. Transcribe returns a taskId. Use studio_task to check or cancel it.",
             "inputSchema": studio_media_tool_input_schema(),
             "outputSchema": {
                 "$schema": JSON_SCHEMA_2020_12,
@@ -1582,6 +1612,7 @@ fn tool_studio_status(args: &Map<String, Value>, state: &McpServerState) -> Valu
     let mut out = json!({
         "ok": true,
         "ipc_live": ipc_live,
+        "sculta": sculta_status(),
         "ledger_read_only": ledger_read_only,
         "project_count": projects.len(),
         "vault_health": vault_health,
@@ -6227,9 +6258,196 @@ fn handle_hybrid_director_media(args: &Map<String, Value>, state: &McpServerStat
     }
 }
 
+fn sculta_status() -> Value {
+    let report = ScultaAdapter::default().doctor();
+    json!({
+        "ready": report.ready,
+        "version": report.version,
+        "pinned_version": report.pinned_version,
+        "license_notice": report.licence_notice,
+    })
+}
+
+fn sanitize_sculta_warnings(warnings: &[String], vault_root: &Path, project_dir: &Path) -> Vec<String> {
+    let mut extras = vec![project_dir.to_string_lossy().into_owned()];
+    if let Ok(canon) = project_dir.canonicalize() {
+        let s = canon.to_string_lossy().into_owned();
+        if !extras.contains(&s) {
+            extras.push(s);
+        }
+    }
+    extras.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    warnings
+        .iter()
+        .map(|w| {
+            let mut cleaned = sanitize_string_no_host_paths(w, vault_root);
+            for prefix in &extras {
+                if !prefix.is_empty() && prefix != "/" && cleaned.contains(prefix.as_str()) {
+                    cleaned = cleaned.replace(prefix.as_str(), "<project>");
+                }
+            }
+            cleaned
+        })
+        .collect()
+}
+
+fn sculta_media(args: &Map<String, Value>, state: &McpServerState) -> Result<Value, Value> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let flag = |key: &str, default| args.get(key).and_then(Value::as_bool).unwrap_or(default);
+    let required = |key: &str| {
+        text(key).ok_or_else(|| tool_err(&json!({"error":"missing_field","field":key})))
+    };
+    let action = required("sculta_action")?;
+    let adapter = ScultaAdapter::default();
+    let failure = |err: CodeFilmError| code_film_error_response(&err);
+    let unit = text("unit");
+    let project = || resolve_existing_project_dir(args, state).map(|(_, dir)| dir);
+    let mut out = match action {
+        "doctor" => sculta_status(),
+        "spec" => json!({"spec":adapter.spec(text("topic"),flag("gbnf",false)).map_err(failure)?}),
+        "lint" => {
+            let dir = project()?;
+            let r = adapter
+                .lint_script(&dir, required("script")?, unit, text("profile"))
+                .map_err(failure)?;
+            let warnings = sanitize_sculta_warnings(&r.warnings, state.vault.root(), &dir);
+            let findings = sanitize_sculta_warnings(&r.findings, state.vault.root(), &dir);
+            if !r.ok {
+                return Err(tool_err(
+                    &json!({"error":"sculta_lint_failed","findings":findings,"warnings":warnings}),
+                ));
+            }
+            json!({"clean":r.clean,"boolean_approximate":r.boolean_approximate,"findings":findings,"warnings":warnings})
+        }
+        "inspect" => {
+            let dir = project()?;
+            let (_, rel) = confine_existing_project_entry(&dir, required("rel_path")?, false)
+                .map_err(|reason| tool_err(&json!({"error":reason})))?;
+            let r = adapter
+                .inspect_mesh(&dir, Path::new(&rel), unit)
+                .map_err(failure)?;
+            if !r.ok {
+                return Err(tool_err(&json!({"error":"sculta_inspect_failed"})));
+            }
+            json!({"watertight":r.watertight,"non_manifold_edges":r.non_manifold_edges})
+        }
+        "eval" => {
+            let dir = project()?;
+            let opts = ScultaEvalOptions {
+                asset_slug: required("asset_slug")?.to_owned(),
+                unit: unit.map(str::to_owned),
+                strict: flag("strict", true),
+                scene: flag("scene", true),
+                allow_project_imports: flag("allow_project_imports", false),
+                export_ext: Some(text("export_ext").unwrap_or("glb").to_owned()),
+                render_preview: flag("render_preview", true),
+                render_view: Some(text("render_view").unwrap_or("quad").to_owned()),
+                render_size: Some(parse_optional_u32(args, "render_size").unwrap_or(512)),
+                draw_blueprint: flag("draw_blueprint", false),
+                ..Default::default()
+            };
+            let r = adapter
+                .eval_script(&dir, required("script")?, &opts)
+                .map_err(failure)?;
+            let warnings = sanitize_sculta_warnings(&r.warnings, state.vault.root(), &dir);
+            if !r.ok {
+                return Err(tool_err(
+                    &json!({"error":"sculta_eval_failed","strict_failed":r.strict_failed,"exit_code":r.exit_code,"warnings":warnings}),
+                ));
+            }
+            let root = dir
+                .canonicalize()
+                .map_err(|_| tool_err(&json!({"error":"project_not_found"})))?;
+            let relative = |path: Option<PathBuf>| {
+                path.and_then(|p| {
+                    p.strip_prefix(&root)
+                        .ok()
+                        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                })
+            };
+            json!({
+                "mesh_rel":relative(r.mesh_path),
+                "preview_png_rel":relative(r.preview_png_path),
+                "blueprint_svg_rel":relative(r.blueprint_svg_path),
+                "boolean_approximate":r.boolean_approximate,
+                "warnings":warnings,
+            })
+        }
+        "render_video" => {
+            let dir = project()?;
+            let defaults = ScultaVideoOptions::default();
+            let opts = ScultaVideoOptions {
+                asset_slug: required("asset_slug")?.to_owned(),
+                unit: unit.map(str::to_owned),
+                strict: flag("strict", defaults.strict),
+                scene: flag("scene", defaults.scene),
+                camera_motion: text("camera_motion")
+                    .unwrap_or(&defaults.camera_motion)
+                    .to_owned(),
+                duration_secs: parse_optional_f32(args, "duration_secs")
+                    .unwrap_or(defaults.duration_secs),
+                fps: parse_optional_u32(args, "fps").unwrap_or(defaults.fps),
+                width: parse_optional_u32(args, "width").unwrap_or(defaults.width),
+                height: parse_optional_u32(args, "height").unwrap_or(defaults.height),
+                fov_y_degrees: parse_optional_f64(args, "fov_y_degrees")
+                    .unwrap_or(defaults.fov_y_degrees),
+                elevation_deg: parse_optional_f64(args, "elevation_deg")
+                    .unwrap_or(defaults.elevation_deg),
+                export_glb: flag("export_glb", defaults.export_glb),
+                allow_project_imports: flag(
+                    "allow_project_imports",
+                    defaults.allow_project_imports,
+                ),
+                timeout_secs: defaults.timeout_secs,
+            };
+            let r = adapter
+                .render_video(&dir, required("script")?, &opts)
+                .map_err(failure)?;
+            let warnings = sanitize_sculta_warnings(&r.warnings, state.vault.root(), &dir);
+            if !r.ok {
+                return Err(tool_err(&json!({
+                    "error": "sculta_render_video_failed",
+                    "strict_failed": r.strict_failed,
+                    "exit_code": r.exit_code,
+                    "warnings": warnings,
+                })));
+            }
+            let root = dir
+                .canonicalize()
+                .map_err(|_| tool_err(&json!({"error":"project_not_found"})))?;
+            let relative = |path: Option<PathBuf>| {
+                path.and_then(|p| {
+                    p.strip_prefix(&root)
+                        .ok()
+                        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                })
+            };
+            json!({
+                "video_rel": relative(r.video_path),
+                "mesh_rel": relative(r.mesh_path),
+                "preview_png_rel": relative(r.preview_png_path),
+                "frame_count": r.frame_count,
+                "fps": r.fps,
+                "duration_ms": r.duration_ms,
+                "width": r.width,
+                "height": r.height,
+                "camera_motion": r.camera_motion,
+                "boolean_approximate": r.boolean_approximate,
+                "warnings": warnings,
+            })
+        }
+        _ => return Err(tool_err(&json!({"error":"invalid_sculta_action"}))),
+    };
+    out["action"] = json!("sculta");
+    out["sculta_action"] = json!(action);
+    out["ok"] = json!(true);
+    Ok(tool_ok(out))
+}
+
 fn tool_studio_media_tool(args: &Map<String, Value>, state: &McpServerState) -> Value {
     let action = args.get("action").and_then(Value::as_str).unwrap_or("probe");
     match action {
+        "sculta" => sculta_media(args, state).unwrap_or_else(std::convert::identity),
         "probe" => {
             let slug = match parse_slug_field(args, state) {
                 Ok(s) => s,

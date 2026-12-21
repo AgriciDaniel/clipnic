@@ -650,7 +650,7 @@ fn group04_skills_sep_2640_xor_partition_a_and_real_vault_counts() {
     );
     assert_no_local_path_leaks(&got, fixture_state.vault.root());
 
-    // Real studio-vault counts: 1 root SKILL.md + 3 harnesses + 44 skills + 28 workflows + 23 agents = 99!
+    // The Sculta skill and workflow bring the vault to 101 entries across two pages.
     let real_vault = StudioVault::new(real_studio_vault_path());
     let real_state = McpServerState::new_for_vault(real_vault);
     let list_resp = handle_request(
@@ -659,7 +659,20 @@ fn group04_skills_sep_2640_xor_partition_a_and_real_vault_counts() {
         &real_state,
     )
     .expect("real skills/list");
-    let skills = list_resp["result"]["skills"].as_array().expect("skills");
+    let cursor = list_resp["result"]["nextCursor"].as_str().expect("second page");
+    let last = handle_request(
+        &json!({
+            "jsonrpc": "2.0", "id": 35, "method": "skills/list",
+            "params": { "limit": 100, "cursor": cursor }
+        }),
+        None,
+        &real_state,
+    )
+    .expect("real skills/list second page");
+    assert!(last["result"].get("nextCursor").is_none());
+    let mut skills = list_resp["result"]["skills"].as_array().expect("skills").clone();
+    assert_eq!(skills.len(), 100);
+    skills.extend_from_slice(last["result"]["skills"].as_array().expect("last skills"));
     let root_count = skills.iter().filter(|s| s["category"] == "root").count();
     let harness_count = skills.iter().filter(|s| s["category"] == "harness").count();
     let skill_count = skills.iter().filter(|s| s["category"] == "skill").count();
@@ -667,19 +680,21 @@ fn group04_skills_sep_2640_xor_partition_a_and_real_vault_counts() {
     let agent_count = skills.iter().filter(|s| s["category"] == "agent").count();
     assert_eq!(root_count, 1);
     assert_eq!(harness_count, 3);
-    assert_eq!(skill_count, 44);
-    assert_eq!(wf_count, 28);
+    assert_eq!(skill_count, 45);
+    assert_eq!(wf_count, 29);
     assert_eq!(agent_count, 23);
-    assert_eq!(skills.len(), 99);
+    assert_eq!(skills.len(), 101);
 
     // Ensure zero Partition B paths (Projects/ or .raw/) leak into skills/list.
-    let list_blob = serde_json::to_string(&list_resp).unwrap();
+    let list_blob = serde_json::to_string(&[&list_resp, &last]).unwrap();
+    assert!(list_blob.contains("sculta-3d-modeling"));
     assert!(!list_blob.contains("Projects/"));
     assert!(!list_blob.contains(".raw/"));
     for s in skills {
         assert!(s["description"].as_str().unwrap().chars().count() <= 220);
     }
     assert_no_local_path_leaks(&list_resp, real_state.vault.root());
+    assert_no_local_path_leaks(&last, real_state.vault.root());
 }
 
 // ============================================================================
@@ -4985,4 +5000,141 @@ fn w4_template_json_list_and_read() {
         assert_eq!(item["mimeType"], "application/json");
         assert_eq!(item["text"], "{}");
     }
+}
+
+#[test]
+fn sculta_status_route_and_project_artifacts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = make_state(tmp.path());
+    let call = |name: &str, arguments: Value| {
+        let reply = handle_request(&json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}
+        }),None,&state).unwrap();
+        assert_no_local_path_leaks(&reply, state.vault.root());
+        reply
+    };
+    let media = |action: &str, mut args: Value| {
+        args["action"] = json!("sculta");
+        args["sculta_action"] = json!(action);
+        args["project_slug"] = json!("demo-film");
+        call("studio_media_tool", args)
+    };
+    let success = |reply: Value| {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        reply["result"]["structuredContent"].clone()
+    };
+    let status = success(call("studio_status", json!({})));
+    let doctor = success(media("doctor", json!({})));
+    for key in ["ready", "version", "pinned_version", "license_notice"] {
+        assert_eq!(status["sculta"][key], doctor[key]);
+    }
+    assert_eq!(status["sculta"].as_object().unwrap().len(), 4);
+    assert_eq!(doctor["pinned_version"], "v0.4.7");
+    let route = success(call(
+        "studio_route_capability",
+        json!({"query":"create a watertight 3d glb CAD enclosure in sculta"}),
+    ));
+    assert_eq!(route["recommended"]["capability_id"], "engine:sculta");
+    let gear_route = success(call(
+        "studio_route_capability",
+        json!({"query":"parametric 3d meshing spur gears hardware video"}),
+    ));
+    assert_eq!(gear_route["recommended"]["capability_id"], "engine:sculta");
+    let script = "box(4,2,0.4) | cut(cyl(0.5,1))";
+    let invalid = media(
+        "eval",
+        json!({"asset_slug":"part","script":script,"export_ext":"blend"}),
+    );
+    assert_eq!(invalid["error"]["code"], -32602, "{invalid}");
+    let blocked = media(
+        "eval",
+        json!({"asset_slug":"part","script":"load(\"file.blend\")"}),
+    );
+    assert_eq!(blocked["result"]["isError"], true);
+    assert!(blocked["result"].get("structuredContent").is_none());
+    if !vh_codefilm::sculta::ScultaAdapter::default().doctor().ready {
+        return;
+    }
+    assert_eq!(doctor["ready"], true);
+    assert!(
+        success(media("spec", json!({})))["spec"]
+            .as_str()
+            .unwrap()
+            .contains("box(")
+    );
+    let lint_ok = success(media("lint", json!({"script":script,"profile":"general"})));
+    assert_eq!(lint_ok["clean"], true);
+    assert_eq!(lint_ok["findings"], json!([]));
+    let lint_overlap = success(media(
+        "lint",
+        json!({"script":"a = box(10,10,10)\nb = box(10,10,10) | move(2,0,0)","profile":"mechanical"}),
+    ));
+    assert_eq!(lint_overlap["clean"], false);
+    assert!(
+        lint_overlap["findings"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v.as_str().is_some_and(|s| s.contains("PART_INTERSECTION"))))
+    );
+    let vid = success(media(
+        "render_video",
+        json!({
+            "asset_slug": "spin-mcp",
+            "script": "p = box(2, 1, 0.5) | rot(0, 0, 90 * t)",
+            "camera_motion": "hero_arc",
+            "duration_secs": 0.5,
+            "fps": 12,
+            "width": 320,
+            "height": 256,
+            "export_glb": true
+        }),
+    ));
+    assert_eq!(vid["video_rel"], "work/3d/spin-mcp/clip.mp4");
+    assert_eq!(vid["mesh_rel"], "work/3d/spin-mcp/scene.glb");
+    assert_eq!(vid["preview_png_rel"], "work/3d/spin-mcp/preview.png");
+    assert_eq!(vid["frame_count"], 6);
+    let built = success(media(
+        "eval",
+        json!({"asset_slug":"part","script":script,"draw_blueprint":true}),
+    ));
+    assert_eq!(built["mesh_rel"], "work/3d/part/scene.glb");
+    assert_eq!(built["preview_png_rel"], "work/3d/part/preview.png");
+    assert_eq!(built["blueprint_svg_rel"], "work/3d/part/blueprint.svg");
+    assert_eq!(
+        success(media("inspect", json!({"rel_path":built["mesh_rel"]})))["watertight"],
+        true
+    );
+    let shot = success(call(
+        "studio_look_at_shot",
+        json!({"project_slug":"demo-film","rel_path":built["preview_png_rel"]}),
+    ));
+    assert_eq!(shot["rel_path"], built["preview_png_rel"]);
+
+    let project = state.vault.project_dir(&ProjectSlug::parse("demo-film").unwrap());
+    std::fs::write(
+        project.join("open.obj"),
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+    )
+    .unwrap();
+    let mut request = json!({"asset_slug":"open","script":"load(\"open.obj\")"});
+    let denied = media("eval", request.clone());
+    assert_eq!(denied["result"]["isError"], true);
+    request["allow_project_imports"] = json!(true);
+    let strict = media("eval", request);
+    assert_eq!(strict["result"]["isError"], true);
+    let failure: Value = serde_json::from_str(
+        strict["result"]["content"][0]["text"].as_str().unwrap(),
+    ).unwrap();
+    assert_eq!(failure["strict_failed"], true);
+    assert_eq!(failure["exit_code"], 3);
+
+    // Regression B1: escaping import under allow_project_imports must never leak host paths.
+    let escape = media(
+        "eval",
+        json!({
+            "asset_slug": "escape",
+            "script": "load(\"/etc/passwd\")",
+            "allow_project_imports": true
+        }),
+    );
+    assert_eq!(escape["result"]["isError"], true);
 }

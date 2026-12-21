@@ -84,6 +84,24 @@ pub fn data_root(home: &Path) -> PathBuf {
     )
 }
 
+/// Resolves a managed engine, venv, or runtime subpath under Clipnic's data root,
+/// falling back per-subpath to legacy `video-hub-pro` when `~/.local/share/clipnic`
+/// already exists (for example after installing one new engine like Sculta) while
+/// older engines or venvs remain under `~/.local/share/video-hub-pro`.
+pub fn data_subpath(home: &Path, rel: impl AsRef<Path>) -> PathBuf {
+    let rel = rel.as_ref();
+    if let Some(dir) = var_os("CLIPNIC_DATA_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir).join(rel);
+    }
+    let parent = env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| home.join(".local/share"), PathBuf::from);
+    preferred(
+        parent.join("clipnic").join(rel),
+        parent.join(OLD_ID).join(rel),
+    )
+}
+
 pub fn skill_slug(slug: &str) -> &str {
     if slug == OLD_ID { "clipnic" } else { slug }
 }
@@ -108,5 +126,47 @@ pub fn skill_uri(uri: &str) -> std::borrow::Cow<'_, str> {
         format!("workflow://clipnic/{path}").into()
     } else {
         uri.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_subpath_falls_back_per_engine_when_clipnic_dir_exists() {
+        let root = env::temp_dir().join(format!("clipnic-compat-test-{}", ulid::Ulid::new()));
+        let share = root.join(".local/share");
+        let clipnic_sculta = share.join("clipnic/engines/sculta/bin");
+        let legacy_motion = share.join("video-hub-pro/engines/huashu-motion");
+        std::fs::create_dir_all(&clipnic_sculta).expect("create sculta");
+        std::fs::create_dir_all(&legacy_motion).expect("create legacy motion");
+
+        // When only clipnic/engines/sculta exists, sculta resolves under clipnic while
+        // existing engines under video-hub-pro remain discoverable via per-subpath fallback.
+        assert_eq!(
+            preferred(
+                share.join("clipnic/engines/sculta/bin"),
+                share.join("video-hub-pro/engines/sculta/bin"),
+            ),
+            clipnic_sculta
+        );
+        assert_eq!(
+            preferred(
+                share.join("clipnic/engines/huashu-motion"),
+                share.join("video-hub-pro/engines/huashu-motion"),
+            ),
+            legacy_motion
+        );
+        // Uninstalled subpaths default to the canonical clipnic path.
+        assert_eq!(
+            preferred(
+                share.join("clipnic/engines/new-engine"),
+                share.join("video-hub-pro/engines/new-engine"),
+            ),
+            share.join("clipnic/engines/new-engine")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

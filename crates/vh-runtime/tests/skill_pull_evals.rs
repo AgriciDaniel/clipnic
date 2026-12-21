@@ -146,6 +146,11 @@ const POSITIVE_CASES: &[PositiveEvalCase] = &[
         prompt: "Create an all-in-one hybrid director's cut with mixed-media cutaway and camera optics on one timeline",
         expected_slug: "hybrid-directors-cut",
     },
+    PositiveEvalCase {
+        id: "eval_40",
+        prompt: "Build a watertight Sculta-Pipe 3D product model with quad preview, blueprint, and animated 3D MP4",
+        expected_slug: "sculta-3d-modeling",
+    },
 ];
 
 fn real_studio_vault() -> PathBuf {
@@ -334,6 +339,11 @@ fn eval_38_positive_hybrid_director_higgsfield_camera_optics() {
 #[test]
 fn eval_39_positive_hybrid_directors_cut_all_in_one() {
     assert_positive_case(23);
+}
+
+#[test]
+fn eval_40_positive_sculta_3d_modeling() {
+    assert_positive_case(24);
 }
 
 #[test]

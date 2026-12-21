@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use vh_codefilm::{
-    EngineRouter, FFramesAdapter, ProductionIntent, Remotion21stAdapter, RenderAdapter, flow_doctor,
+    EngineRouter, FFramesAdapter, ProductionIntent, Remotion21stAdapter, RenderAdapter,
+    ScultaAdapter, flow_doctor,
 };
 use vh_core::{
     ActionClass, AgentId, AnnotationStatus, ApprovalDecision, ArtifactHash, ClientRequestId,
@@ -2610,6 +2611,7 @@ pub fn handle_doctor(vault: &StudioVault) -> Result<()> {
     let herdr = HerdrDriver::detect();
     let remotion_preflight = Remotion21stAdapter.preflight().ok();
     let fframes_preflight = FFramesAdapter::default().preflight().ok();
+    let sculta = ScultaAdapter::default().doctor();
     let flow = flow_doctor(vault.root());
     let vault_health = vault.brain_health().ok();
     let design_repos = vault.load_design_catalog().unwrap_or_default();
@@ -2648,6 +2650,7 @@ pub fn handle_doctor(vault: &StudioVault) -> Result<()> {
                 "cli_21st_installed": find_in_path("21st").is_some(),
             },
             "fframes": fframes_preflight,
+            "sculta": sculta,
             "video_polish": {
                 "podman": find_in_path("podman").is_some(),
                 "polish_script_present": polish_script.is_file(),

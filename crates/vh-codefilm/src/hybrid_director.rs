@@ -497,6 +497,20 @@ pub fn compile_shot_direction(shot: &StoryboardShot) -> ShotDirectionPlan {
             ];
             (recipe, steps)
         }
+        VideoEngineKind::Sculta => {
+            let recipe = format!(
+                "Sculta pure-Rust 3D shot '{}' ({dur_sec:.2}s, carrier: {}): author watertight Sculta-Pipe under work/3d/, pass `sculta lint --json` (zero findings) and `--strict`, then either render zero-GPU animated MP4 (`clipnic sculta render-video`) or load the Y-up GLB into huashu-motion via `OM3.gltf` with studio PBR lighting.",
+                shot.title,
+                shot.carrier.label(),
+            );
+            let steps = vec![
+                "Check `clipnic sculta doctor` (v0.4.7 external GPL-3.0-or-later CLI only; .blend bridge disabled).".to_owned(),
+                "Lint with `--no-fs` and clear all `findings` (`PART_INTERSECTION`, `FLOATING_SHELL`) before strict export.".to_owned(),
+                format!("Path 1 (fast CAD turntable/moving parts): run `clipnic sculta render-video` ({dur_sec:.2}s) or Path 2 (cinema PBR): export `scene.glb` and load via `OM3.gltf` in huashu-motion."),
+                "Inspect `preview.png` and final frames via `studio_look_at_shot` before placing on V1.".to_owned(),
+            ];
+            (recipe, steps)
+        }
         VideoEngineKind::TalkingHead => {
             let recipe = format!(
                 "Talking-Head / real footage beat '{}' ({dur_sec:.2}s, source: {carrier_ref}): {}, {}, {}. Finishing chain: Maxine Eye Contact (blinks preserved), Studio Voice blend 25, -0.5 semitone voice EQ, -14 LUFS master.",

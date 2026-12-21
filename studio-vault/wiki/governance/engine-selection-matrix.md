@@ -2,7 +2,7 @@
 type: "note"
 title: "Video Engine Selection Matrix"
 created: "2026-12-14"
-updated: "2026-12-15"
+updated: "2026-12-20"
 status: "active"
 confidence: "practitioner"
 tags: ["governance", "routing", "deliverable"]
@@ -36,6 +36,7 @@ All Tier 1 creation engines share the locally hardened English-upgraded runtime 
 |---|---|---|---|
 | Talking-head / webcam / screen edit | `talking-head` (`vh-polish`) | Native FFmpeg + Maxine NIMs + `-14.0 LUFS` + Parakeet (`src-06`, `src-07`) | Maxine NIMs must run one at a time |
 | Screen-recording tutorial rough cut + Smart Zooms | `screen-recording-sous-chef` (`vh-transcript` + `ClipKeyframe`, `src-21`) | 35ms/50ms padded cuts, 20ms crossfades, flub pruning, Smart Zooms in `ClipKeyframe`, reviewable via `studio_timeline_suggest` | Requires clean Parakeet word timestamps and human accept step |
+| Dimensioned product model or blueprint | [[wiki/engines/sculta]] (src-32), [[Workflows/WF-31-sculta-3d-asset-to-film.md]] | Strict GLB export, CPU quad preview and SVG drawing | External process only. Animate in huashu-motion or Remotion |
 | Fast motion graphics, kinetic type, shaders, data | `fframes` (Rust, `src-04`) | >30x faster native Rust + Skia Vulkan / tiny-skia + MIT licence | SVG/Skia model, not HTML/CSS DOM |
 | SaaS product demos, React UI mockups, `21st` video | `remotion-21st` (`src-01`, `src-05`) | Direct reuse of `21st.dev/community/video` + React/Tailwind + Zod | Slower Chromium render; check Remotion licence (`src-03`) |
 | Local procedural sound design, stings, and audio critic | `earshot` (`src-22`) | 100% local CPU procedural SFX (922 `make` sounds, 252 film bank sounds, 99 cookbook recipes) + optional CLAP/AST `describe` | Install strictly from pinned GitHub commit (never PyPI `earshot`) |

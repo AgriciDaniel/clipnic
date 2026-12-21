@@ -654,10 +654,9 @@ pub struct HuashuAdapter {
 
 impl Default for HuashuAdapter {
     fn default() -> Self {
-        let data_dir = resolve_data_dir();
         Self {
-            engine_root: data_dir.join("engines/huashu-art-motion"),
-            venv_dir: data_dir.join("venvs/huashu-suite"),
+            engine_root: resolve_data_subpath("engines/huashu-art-motion"),
+            venv_dir: resolve_data_subpath("venvs/huashu-suite"),
             chromium_cache_dir: resolve_playwright_browsers_path(),
         }
     }
@@ -1923,8 +1922,16 @@ impl HuashuAdapter {
     }
 }
 
+/// Resolves a managed subpath under Clipnic's data root with per-subpath fallback
+/// to legacy `video-hub-pro` so newly installed engines never shadow existing ones.
+pub(crate) fn resolve_data_subpath(rel: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    vh_core::compat::data_subpath(&home, rel)
+}
+
 /// Resolves the managed Clipnic data root respecting `CLIPNIC_DATA_DIR`, then `XDG_DATA_HOME`,
 /// defaulting to `$HOME/.local/share/clipnic`.
+#[allow(dead_code)]
 pub(crate) fn resolve_data_dir() -> PathBuf {
     if let Ok(vh_data) = vh_core::compat::var("CLIPNIC_DATA_DIR")
         && !vh_data.trim().is_empty()
@@ -1986,7 +1993,7 @@ pub(crate) fn require_venv_python(
 
 /// Resolves the shared Node modules directory (`<data_dir>/node/huashu-node-modules`).
 pub(crate) fn resolve_node_modules_dir() -> PathBuf {
-    resolve_data_dir().join("node/huashu-node-modules")
+    resolve_data_subpath("node/huashu-node-modules")
 }
 
 /// Resolves the local `node` executable without ever downloading binaries.

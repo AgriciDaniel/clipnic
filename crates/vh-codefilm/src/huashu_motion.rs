@@ -9,7 +9,7 @@ use crate::huashu::{
     DEFAULT_EXECUTION_TIMEOUT, DEFAULT_QA_TIMEOUT, DEFAULT_RENDER_TIMEOUT, HuashuCommandOutput,
     MAX_ASSET_CONTENT_SCAN_BYTES, confine_project_path, is_broad_sensitive_root,
     normalize_lexical_path, read_file_strict_bounded_lossy, reject_ancestor_symlinks,
-    resolve_data_dir, resolve_node_bin, resolve_playwright_browsers_path, run_bounded_output,
+    resolve_data_subpath, resolve_node_bin, resolve_playwright_browsers_path, run_bounded_output,
     validate_cloud_script_guard, validate_non_negative_finite_f64, validate_safe_token,
 };
 use crate::sandbox::{
@@ -101,7 +101,7 @@ pub struct HuashuMotionAdapter {
 impl Default for HuashuMotionAdapter {
     fn default() -> Self {
         Self {
-            engine_root: resolve_data_dir().join("engines/huashu-motion"),
+            engine_root: resolve_data_subpath("engines/huashu-motion"),
             chromium_cache_dir: resolve_playwright_browsers_path(),
             node_bin: resolve_node_bin(),
         }

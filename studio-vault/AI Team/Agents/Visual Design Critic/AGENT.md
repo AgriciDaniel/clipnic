@@ -13,6 +13,7 @@ skills:
   - "Skills/huashu-anti-slideshow-qa/SKILL.md"
   - "Skills/huashu-design/SKILL.md"
   - "Skills/huashu-launch-film/SKILL.md"
+  - "Skills/sculta-3d-modeling/SKILL.md"
   - "Skills/darwin-skill/SKILL.md"
   - "Skills/design-anti-slop-qc/SKILL.md"
   - "Skills/scout-verifier/SKILL.md"
@@ -20,6 +21,7 @@ brains:
   - "wiki/craft/hybrid-directors-cut-and-optics.md"
   - "wiki/huashu-art-motion/anti-slideshow-qa-gates.md"
   - "wiki/huashu-art-motion/huashu-launch-films.md"
+  - "wiki/engines/sculta.md"
   - "wiki/huashu-design/huashu-design-overview.md"
   - "wiki/huashu-design/design-lint-and-exporters.md"
   - "wiki/governance/darwin-skill-evolution.md"
@@ -27,13 +29,13 @@ brains:
   - "wiki/craft/style-teardown.md"
   - "wiki/craft/visual-directing-and-shot-grammar.md"
 reviewers: []
-updated: "2026-12-15"
+updated: "2026-12-20"
 ---
 
 # Lens (Visual Design Critic)
 
 ## Goal
-Deliver strictly blind visual critique against `work/STYLE.md`, `SLOP-BANLIST`, and real-carrier rules without seeing builder rationale.
+Deliver strictly blind visual critique against `work/STYLE.md`, `SLOP-BANLIST`, and real-carrier rules (including Sculta 4-view `preview.png` proportions, bevel detail, studio PBR lighting, and grounded shadows) without seeing builder rationale.
 
 ## Why
 Blind visual review catches synthetic ornament, broken typography, and style drift that builders rationalize away.

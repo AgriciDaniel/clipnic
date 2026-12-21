@@ -1,12 +1,12 @@
 ---
 type: "catalog"
 title: "Production Workflows Catalog"
-updated: "2026-12-15"
+updated: "2026-12-20"
 ---
 
-# Production Workflows (28 Active, WF-001 to WF-30)
+# Production Workflows (29 Active, WF-001 to WF-31)
 
-Active workflow catalog (28 workflows). Superseded duplicates are consolidated into their canonical replacements: `WF-006` routes to [[Workflows/WF-022-remotion-21st-product-demo|WF-022]] (Remotion + 21st.dev SaaS demo) or [[Workflows/WF-26-huashu-launch-film|WF-26]] (Huashu Motion launch film); `WF-012` routes to [[Workflows/WF-24-reference-to-remake|WF-24]] (rea-video forensics to original remake).
+Active workflow catalog (29 workflows). Superseded duplicates are consolidated into their canonical replacements: `WF-006` routes to [[Workflows/WF-022-remotion-21st-product-demo|WF-022]] (Remotion + 21st.dev SaaS demo) or [[Workflows/WF-26-huashu-launch-film|WF-26]] (Huashu Motion launch film); `WF-012` routes to [[Workflows/WF-24-reference-to-remake|WF-24]] (rea-video forensics to original remake).
 
 - [[Workflows/WF-001-recording-to-master|WF-001-recording-to-master: Recording to Reviewed Master]] - End-to-end intake, assembly, audio polish, captions, blind visual QC, and ready ones/ delivery.
 - [[Workflows/WF-002-screen-tutorial|WF-002-screen-tutorial: Screen Tutorial]] - Software walkthrough with screen legibility, privacy redaction, voice polish, and synced captions.
@@ -36,10 +36,11 @@ Active workflow catalog (28 workflows). Superseded duplicates are consolidated i
 - [[Workflows/WF-28-nuwa-persona-distiller|WF-28-nuwa-persona-distiller: Nuwa Cognitive Persona and Director Skill Distillation]] - Six-track primary research and blind 00-prior.md distillation with sealed external holdout, 7-element extraction (>= 25% failures/regrets), quality_check.py linting, dual-agent blind A/B FIDELITY.md validation, and mandatory human diff approval.
 - [[Workflows/WF-29-darwin-skill-evolution|WF-29-darwin-skill-evolution: Darwin Skill Behavioral Audit and Autoresearch Evolution]] - Phases 0 to 5 behavioral skill evolution with 5 Approval Gates, Immutable Zone protection, E0-E3 evidence ladder, darwin.py check/pair/tally deterministic ratchet, holdout hygiene, optional screenshot.mjs result cards, and mandatory human diff approval.
 - [[Workflows/WF-30-hybrid-directors-cut|WF-30-hybrid-directors-cut: All-in-One Shot-by-Shot Hybrid Director's Cut]] - Shot-by-shot multi-engine hybrid film workflow enforcing Design Brain Real Carrier & Zero-Ornament Gates, physical CameraOpticsSpec presets (`clipnic director validate`), per-shot rendering across Real UI/Remotion+21st.dev, Huashu Motion alpha, Huashu Art mixed-media, `$0` cinema plates, and Earshot SFX, unified `vh-edl` assembly (`clipnic director assemble`), `-14.0 LUFS` `yuv420p` render, blind Lens 3x2 contact sheet critique, and Scout SHA-256 delivery.
+- [[Workflows/WF-31-sculta-3d-asset-to-film|WF-31-sculta-3d-asset-to-film: Sculta 3D Asset to Film]] - Verify a product model and animate the approved GLB in a timed shot.
 
 ## Declarative YAML Stage-Approval Gate Reference
 
-Multi-stage workflows (`WF-24`, `WF-25`, `WF-26`, `WF-27`, `WF-28`, `WF-29`, `WF-30`, and documentary/long-form pipelines) follow the clean-room six-stage approval gate contract (`src-20`): `research -> script -> assets -> rough-cut -> polish -> deliver`. No stage advances without passing its gate check and recording approval when required.
+Multi-stage workflows (`WF-24`, `WF-25`, `WF-26`, `WF-27`, `WF-28`, `WF-29`, `WF-30`, `WF-31`, and documentary/long-form pipelines) follow the clean-room six-stage approval gate contract (`src-20`): `research -> script -> assets -> rough-cut -> polish -> deliver`. No stage advances without passing its gate check and recording approval when required.
 
 ```yaml
 stage_gates:

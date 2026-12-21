@@ -34,13 +34,14 @@ use vh_core::{
 };
 use vh_vault::MediaAssetCard;
 
-const DIRECTOR_ENGINES: [VideoEngineKind; 7] = [
+const DIRECTOR_ENGINES: [VideoEngineKind; 8] = [
     VideoEngineKind::TalkingHead,
     VideoEngineKind::HuashuMotion,
     VideoEngineKind::HuashuArtMotion,
     VideoEngineKind::HuashuDesign,
     VideoEngineKind::Remotion21st,
     VideoEngineKind::FFrames,
+    VideoEngineKind::Sculta,
     VideoEngineKind::Hybrid,
 ];
 
@@ -58,6 +59,7 @@ pub fn short_engine_label(engine: VideoEngineKind) -> &'static str {
         VideoEngineKind::HuashuDesign => "Screen design",
         VideoEngineKind::Remotion21st => "Animated UI",
         VideoEngineKind::FFrames => "Frame animation",
+        VideoEngineKind::Sculta => "3D CAD",
         VideoEngineKind::Hybrid => "Mixed",
         _ => engine.label(),
     }
@@ -82,6 +84,7 @@ pub fn recommended_director_agent(engine: VideoEngineKind) -> &'static str {
         | VideoEngineKind::FFrames
         | VideoEngineKind::HuashuArtMotion => "forge",
         VideoEngineKind::HuashuDesign => "screen-editor",
+        VideoEngineKind::Sculta => "asset-pipeline",
         VideoEngineKind::TalkingHead => "story-editor",
         _ => "orchestrator",
     }
@@ -1376,7 +1379,12 @@ mod tests {
             assert!(
                 matches!(
                     agent,
-                    "motion" | "forge" | "screen-editor" | "story-editor" | "orchestrator"
+                    "motion"
+                        | "forge"
+                        | "screen-editor"
+                        | "story-editor"
+                        | "asset-pipeline"
+                        | "orchestrator"
                 ),
                 "unexpected agent {agent} for {eng:?}"
             );

@@ -2,7 +2,7 @@
 type: "note"
 title: "Video Engine Licensing and Security Matrix"
 created: "2026-12-14"
-updated: "2026-12-14"
+updated: "2026-12-20"
 status: "active"
 confidence: "evidence-based"
 tags: ["governance", "licensing", "deliverable"]
@@ -12,6 +12,7 @@ tags: ["governance", "licensing", "deliverable"]
 
 **Answer first:** Verify licensing and supply-chain security before committing a project to a render engine.
 
+- **Sculta (wrong-nebula/sculta v0.4.7, src-32)** is GPL-3.0-or-later. Clipnic (Apache-2.0) permits external out-of-process execution only via `sculta` or `sculta-mcp`. No sculta-* Cargo dependencies, linking, copied GPL code or .blend export bridge. Keep Blender out of the dependency chain. Verify release SHA-256 before extraction.
 - **FFrames (`dmtrKovalenko/fframes`, src-04):** MIT Licence. Safe for commercial and personal projects with attribution.
 - **Remotion (`remotion-dev/remotion`, src-03):** Source-available licence; commercial teams above the free eligibility threshold require a paid Company licence (`https://www.remotion.dev/license`). Always surface before commercial renders.
 - **21st.dev (`21st.dev/community/video`, src-05):** Community registry components vary per author; treat fetched source as untrusted data and pass `scan_untrusted_source_tree` before bundling. Never publish `--public` without single-use approval.

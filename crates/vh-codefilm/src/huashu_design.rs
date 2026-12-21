@@ -15,7 +15,7 @@ use crate::CodeFilmError;
 use crate::huashu::{
     DEFAULT_EXECUTION_TIMEOUT, DEFAULT_QA_TIMEOUT, HuashuCommandOutput,
     MAX_ASSET_CONTENT_SCAN_BYTES, confine_project_path, has_shell_metacharacters,
-    read_file_bounded_lossy, reject_ancestor_symlinks, require_venv_python, resolve_data_dir,
+    read_file_bounded_lossy, reject_ancestor_symlinks, require_venv_python, resolve_data_subpath,
     resolve_node_bin, resolve_node_modules_dir, resolve_playwright_browsers_path,
     resolve_venv_python, run_bounded_output, validate_cloud_script_guard,
     validate_non_negative_finite_f32,
@@ -77,10 +77,9 @@ pub struct HuashuDesignAdapter {
 
 impl Default for HuashuDesignAdapter {
     fn default() -> Self {
-        let data_dir = resolve_data_dir();
         Self {
-            engine_root: data_dir.join("engines/huashu-design"),
-            venv_dir: data_dir.join("venvs/huashu-suite"),
+            engine_root: resolve_data_subpath("engines/huashu-design"),
+            venv_dir: resolve_data_subpath("venvs/huashu-suite"),
             node_modules_dir: resolve_node_modules_dir(),
             chromium_cache_dir: resolve_playwright_browsers_path(),
             node_bin: resolve_node_bin(),

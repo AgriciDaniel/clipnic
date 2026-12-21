@@ -1,7 +1,7 @@
 //! Motion & Render Engines catalog: Main Creation Suite (`Huashu Best One`: `Huashu Motion`,
 //! `Huashu Art Motion`, `Huashu Design`, `Nuwa Personas` & `Darwin Skill Lab`), Specialized Lanes
 //! (`FFrames`, `Remotion v4 + 21st.dev`, `rea-video` / `reanimate` Forensics, `Laya` Local Router,
-//! `Google Flow Studio`), 6 Editorial `StylePack`s with `HuashuRailPairing` metadata, live
+//! `Google Flow Studio`, `Sculta 3D`), 6 Editorial `StylePack`s with `HuashuRailPairing` metadata, live
 //! `EngineRouter` recommendation banner, `CaMeL`-scanned 21st.dev search, bundled kits, and catalog.
 
 use crate::assets::icon_svg;
@@ -18,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use vh_codefilm::sculta::{ScultaAdapter, ScultaDoctorReport};
 use vh_codefilm::{
     BUNDLED_TRANSITION_PRESETS, BUNDLED_VIDEO_COMPONENTS, EngineRouter, FlowDoctorReport,
     ProductionIntent, ReaVideoAdapter, ReaVideoDoctorReport, StylePack,
@@ -40,6 +41,7 @@ struct SpecializedDoctorSnapshot {
     forensics: Option<ReaVideoDoctorReport>,
     laya: Option<LayaDoctorReport>,
     flow: Option<FlowDoctorReport>,
+    sculta: Option<ScultaDoctorReport>,
 }
 
 #[derive(Debug, Default)]
@@ -98,6 +100,7 @@ fn spawn_engine_doctors_probe(vault_root: PathBuf, cx: &mut Context<StudioApp>) 
                     forensics: Some(ReaVideoAdapter::default().doctor()),
                     laya: Some(LayaDecisionEngine::default().doctor()),
                     flow: Some(flow_doctor(&vault_root)),
+                    sculta: Some(ScultaAdapter::default().doctor()),
                 }
             })
             .await;
@@ -351,7 +354,7 @@ pub fn render_components_21st_view(
             p,
             cx,
         ))
-        // Specialized Lanes (FFrames, Remotion v4 + 21st.dev, rea-video Forensics, Laya, Google Flow)
+        // Specialized Lanes (FFrames, Remotion v4 + 21st.dev, rea-video Forensics, Laya, Google Flow, Sculta 3D)
         .child(render_specialized_lanes_section(
             app,
             &snapshot,
@@ -393,7 +396,7 @@ pub fn render_components_21st_view(
                         .text_size(px(12.5))
                         .text_color(p.text_muted)
                         .child(
-                            "Huashu Best One (Motion \u{00b7} Art \u{00b7} Design \u{00b7} Nuwa \u{00b7} Darwin), Editorial Style Packs, FFrames, Remotion v4 + 21st.dev, Forensics, Laya, and Google Flow",
+                            "Huashu Best One (Motion \u{00b7} Art \u{00b7} Design \u{00b7} Nuwa \u{00b7} Darwin), Editorial Style Packs, FFrames, Remotion v4 + 21st.dev, Forensics, Laya, Google Flow, and Sculta 3D",
                         ),
                 ),
         )
@@ -951,13 +954,13 @@ fn render_specialized_lanes_section(
                         .text_size(px(11.5))
                         .text_color(p.text_muted)
                         .child(
-                            "Native Rust FFrames, Remotion v4 + 21st.dev, Shot Forensics, Laya Local Router, and Google Flow Studio",
+                            "Native Rust FFrames, Remotion v4 + 21st.dev, Shot Forensics, Laya Local Router, Google Flow Studio, and Sculta 3D",
                         ),
                 ),
         )
         // Row 1: FFrames (Native Rust) + Remotion v4 + 21st.dev
         .child(render_engine_cards(app, p, cx))
-        // Row 2 + Row 3: rea-video Forensics, Laya Local Router, Google Flow Studio
+        // Row 2 + Row 3: rea-video Forensics, Laya Local Router, Google Flow Studio, Sculta 3D
         .child(render_specialized_utility_grid(snap, probe_in_flight, p, cx))
 }
 
@@ -1177,12 +1180,23 @@ fn render_engine_cards(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>)
         )
 }
 
+fn sculta_badge(report: Option<&ScultaDoctorReport>, p: Palette) -> (String, Hsla) {
+    let dot = match report {
+        Some(rep) if rep.ready => p.dot_green,
+        Some(_) => p.dot_amber,
+        None => p.dot_blue,
+    };
+    let label = crate::doctor::sculta_status(report);
+    (normalize_us_english(&sanitize_host_paths(&label)), dot)
+}
+
 fn render_specialized_utility_grid(
     snap: &SpecializedDoctorSnapshot,
     probe_in_flight: bool,
     p: Palette,
     cx: &mut Context<StudioApp>,
 ) -> Div {
+    let sculta_badge = sculta_badge(snap.sculta.as_ref(), p);
     let forensics_badge = match snap.forensics.as_ref() {
         Some(rep) if rep.cli_available => ("rea-video CLI Ready", p.dot_green),
         Some(rep) if rep.fallback_ready => ("Native FFmpeg Fallback Ready", p.dot_green),
@@ -1377,7 +1391,7 @@ fn render_specialized_utility_grid(
                                                 cx,
                                             );
                                             this.show_notice(
-                                                "Running background Huashu Best One, Laya, Forensics, and Flow readiness checks...",
+                                                "Running background Huashu Best One, Laya, Forensics, Flow, and Sculta readiness checks...",
                                             );
                                             cx.notify();
                                         }))
@@ -1390,7 +1404,7 @@ fn render_specialized_utility_grid(
                         ),
                 ),
         )
-        // Row 3: Google Flow Studio + balanced 2-up column filler
+        // Row 3: Google Flow Studio + Sculta 3D
         .child(
             div()
                 .h_flex()
@@ -1474,7 +1488,93 @@ fn render_specialized_utility_grid(
                                 ),
                         ),
                 )
-                .child(div().flex_1().min_w_0()),
+                .child(
+                    card_surface(p)
+                        .flex_1()
+                        .min_w_0()
+                        .p(px(16.0))
+                        .v_flex()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .justify_between()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(14.5))
+                                                .font_semibold()
+                                                .text_color(p.text)
+                                                .child("Sculta (Pure-Rust 3D Engine)"),
+                                        )
+                                        .child(engine_status_badge(sculta_badge.0, sculta_badge.1, p)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .line_height(px(17.5))
+                                        .text_color(p.text_secondary)
+                                        .child(
+                                            "Headless pure-Rust 3D modeling for watertight GLB assets, zero-GPU animated 3D MP4 clips (`render-video`), STEP/3MF CAD, SVG blueprints, and 4-view studio PNGs feeding Huashu Motion `OM3.gltf` PBR films or Remotion.",
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .flex_wrap()
+                                        .gap(px(6.0))
+                                        .child(quiet_dot_badge(
+                                            "GPL-3.0 Out-of-Process",
+                                            p.dot_green,
+                                            p,
+                                        ))
+                                        .child(quiet_dot_badge(
+                                            "Strict Watertight",
+                                            p.dot_green,
+                                            p,
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .gap(px(8.0))
+                                .child(
+                                    subtle_button("eng-sculta-ask-tess", p)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.start_chat_with_specialist(
+                                                AgentId::new("asset-pipeline"),
+                                                Some(
+                                                    "/sculta-3d-modeling Model a watertight 3D asset with Sculta (lint zero findings, strict manifold), inspect preview.png via studio_look_at_shot, and either render a zero-GPU animated MP4 (`sculta_action: render_video`) or load scene.glb into a Huashu Motion `OM3.gltf` studio PBR shot."
+                                                        .to_owned(),
+                                                ),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Model 3D Asset"),
+                                )
+                                .child(
+                                    subtle_button("eng-sculta-check", p)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.refresh_full_doctor();
+                                            spawn_engine_doctors_probe(this.vault.root().to_path_buf(), cx);
+                                            cx.notify();
+                                        }))
+                                        .child(if probe_in_flight { "Checking..." } else { "Re-check" }),
+                                ),
+                        ),
+                ),
         )
 }
 
@@ -1690,6 +1790,7 @@ fn render_engine_recommendation(
     let specialized_cta_label = match engine {
         VideoEngineKind::FFrames => "Scaffold FFrames",
         VideoEngineKind::Remotion21st => "Scaffold Remotion",
+        VideoEngineKind::Sculta => "Scaffold 3D Asset",
         VideoEngineKind::Hybrid => "Scaffold Hybrid Kit",
         VideoEngineKind::TalkingHead => "Start Edit Plan",
         _ => "Initialize Lane",
@@ -2171,6 +2272,28 @@ mod tests {
         }
         let fallback = Palette::dark().dot_blue;
         assert_eq!(parse_hex_color("invalid", fallback), fallback);
+    }
+
+    #[::core::prelude::v1::test]
+    fn sculta_badges_use_only_cached_readiness_and_safe_versions() {
+        let p = Palette::dark();
+        let snap = SpecializedDoctorSnapshot::default();
+        assert_eq!(
+            sculta_badge(snap.sculta.as_ref(), p),
+            ("Checking...".into(), p.dot_blue)
+        );
+        let mut report = crate::doctor::sample_sculta();
+        assert_eq!(
+            sculta_badge(Some(&report), p),
+            ("Ready v0.4.7".into(), p.dot_green)
+        );
+        report.version = Some("/var/home/test/private/sculta".into());
+        assert_eq!(sculta_badge(Some(&report), p).0, "Ready");
+        report.ready = false;
+        assert_eq!(
+            sculta_badge(Some(&report), p),
+            ("Optional Install".into(), p.dot_amber)
+        );
     }
 
     #[::core::prelude::v1::test]

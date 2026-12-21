@@ -2,12 +2,12 @@
 type: "guide"
 status: "active"
 name: "AI Team"
-updated: "2026-12-14"
+updated: "2026-12-20"
 ---
 
 # Clipnic AI Team (23 Specialists)
 
-Cross-model role contracts engineered with Prompting Master Brain standards, zero standing authority, and verified studio-vault links across the **Huashu Best One** Main Creation Suite (`huashu-motion`, `huashu-art-motion`, `huashu-design`, `nuwa-skill`, `darwin-skill`), `Earshot` procedural audio, `Rea-Video` forensics, `Laya` System-1 gates, `Google Flow` preflight, Talking-Head polish, FFrames, Remotion + 21st.dev, and **Design Craft** blind visual QC.
+Cross-model role contracts engineered with Prompting Master Brain standards, zero standing authority, and verified studio-vault links across the **Huashu Best One** Main Creation Suite (`huashu-motion`, `huashu-art-motion`, `huashu-design`, `nuwa-skill`, `darwin-skill`), out-of-process **Sculta** `v0.4.7` 3D CAD/GLB (`Stations/sculta.md`, `WF-31`), `Earshot` procedural audio, `Rea-Video` forensics, `Laya` System-1 gates, `Google Flow` preflight, Talking-Head polish, FFrames, Remotion + 21st.dev, and **Design Craft** blind visual QC.
 
 | ID | Specialist | Role | Area | Reviewers |
 |---|---|---|---|---|

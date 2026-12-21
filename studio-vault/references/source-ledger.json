@@ -429,6 +429,20 @@
         "Enforces an E0-E3 evidence ladder (E0 static audit, E1 doc review triage, E2 isolated behavioral blind judging required for keep/revert, E3 user-approved live check), 5 explicit approval gates (Rollback Setup, Test Suite Sign-off, Baseline Sign-off, Exploratory Rewrite, Final Sign-off), an operational Immutable Zone protecting voice and safety invariants, <untrusted_artifact> fencing, physical workspace isolation with zero dev/holdout leakage, and reversible git revert HEAD rollbacks."
       ],
       "raw_path": ".raw/sources/src-31.md"
+    },
+    {
+      "id": "src-32",
+      "title": "wrong-nebula/sculta v0.4.7 Headless 3D Modeling",
+      "url": "https://github.com/wrong-nebula/sculta",
+      "source_type": "official",
+      "retrieved": "2026-12-20",
+      "refresh_due": "2027-01-19",
+      "confidence": "evidence-based",
+      "claims": [
+        "wrong-nebula/sculta v0.4.7 (72f85d57e766fcaab7cf7d23e638c77cd653566a, GPL-3.0-or-later) provides a Rust CLI for polyhedral and analytic B-Rep modeling with Sculta-Pipe.",
+        "Strict evaluation rejects non-watertight geometry, non-manifold edges and approximate booleans with exit 3. The CLI supports multi-part GLB, quad PNG previews, dimensioned SVG, JSON lint and mesh inspection."
+      ],
+      "raw_path": ".raw/sources/src-32.md"
     }
   ]
 }

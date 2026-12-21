@@ -78,7 +78,7 @@ fn default_earshot_bin_path() -> PathBuf {
     let home = std::env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .map_or_else(|| PathBuf::from("/nonexistent"), PathBuf::from);
-    vh_core::compat::data_root(&home).join("venvs/earshot/bin/earshot")
+    vh_core::compat::data_subpath(&home, "venvs/earshot/bin/earshot")
 }
 
 impl Default for EarshotAdapter {

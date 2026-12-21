@@ -24,6 +24,7 @@ Write the board directly. Use the fewest engines that show the actual subjects. 
 | `huashu-motion` | `intentional-kinetic-type` |
 | `remotion-21st` | `real-21st-ui-component` |
 | `talking-head` | `real-footage` |
+| `sculta` | `cinema-hero-plate` or `real-data-graphic` (native zero-GPU `render-video` MP4 or strict `.glb` feeding `huashu-motion` `OM3.gltf` studio PBR) |
 | `hybrid` | `real-product-capture` or `cinema-hero-plate` |
 | `fframes` or `huashu-design` | `real-data-graphic` |
 
