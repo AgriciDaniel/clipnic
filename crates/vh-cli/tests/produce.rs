@@ -27,13 +27,14 @@ fn shared_machine() -> std::sync::RwLockReadGuard<'static, ()> {
 
 const FAKE_ENGINE: &str = r#"#!/usr/bin/env bash
 set -u
+ctl=work/fake
+mkdir -p "$ctl"
+printf '%s\n' "$@" >> "$ctl/argv.log"
 prompt=""
 for a in "$@"; do case "$a" in -p=*) prompt="${a#-p=}";; esac; done
 field() { printf '%s\n' "$prompt" | sed -n "$1" | head -1; }
 kind=$(field 's/^Run kind: //p')
 dir=$(field 's/^Shot folder: //p')
-ctl=work/fake
-mkdir -p "$ctl"
 usage='{"event":"result","result":{"status":"OK","usage":{"input_tokens":1000,"output_tokens":50},"response":"done"}}'
 if [ "$kind" = "check" ]; then
   echo "check" >> "$ctl/calls.log"
@@ -1488,5 +1489,257 @@ PATH="$REAL_PATH" exec {tool} "$@"
         openings
             .iter()
             .all(|s| s.contains("signalstats") && s.contains(" opens"))
+    );
+}
+
+#[test]
+fn regression_p2_blocked_check_retries_once_marks_blocked_and_exits_nonzero() {
+    let _machine = shared_machine();
+    let fx = fixture(&[("shot-01", 1000)], false);
+    // Both check attempts return prose with no verdict JSON object.
+    fs::create_dir_all(fx.project.join("work/fake")).expect("mkdir fake");
+    fs::write(
+        fx.project.join("work/fake/check-1.json"),
+        "Not JSON at all on attempt 1",
+    )
+    .expect("write check-1");
+    fs::write(
+        fx.project.join("work/fake/check-2.json"),
+        "Still not JSON on attempt 2",
+    )
+    .expect("write check-2");
+
+    let (out, json) = fx.run(&[]);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "blocked check must exit with distinct non-zero code 3: {}",
+        explain(&out)
+    );
+    assert_eq!(json["ok"], false, "{json}");
+    assert_eq!(json["state"], "done", "{json}");
+    assert_eq!(json["verdict"], "blocked", "{json}");
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("[produce] _check ok"),
+        "blocked check must never log `_check ok`: {stderr}"
+    );
+    assert!(
+        stderr.contains("[produce] _check blocked"),
+        "blocked check must log `_check blocked`: {stderr}"
+    );
+
+    let prod = fx.production();
+    let check_unit = unit(&prod, "_check");
+    assert_eq!(check_unit["state"], "blocked", "{check_unit}");
+    assert_eq!(check_unit["attempt"], 2, "must retry check once: {check_unit}");
+    let runs = check_unit["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 2, "{check_unit}");
+    assert_eq!(runs[0]["outcome"], "failed");
+    assert_eq!(runs[1]["outcome"], "blocked");
+    assert!(
+        fx.project.join("work/check/r1/response.txt").is_file(),
+        "raw check response must be persisted to work/check/r1/response.txt"
+    );
+    assert!(
+        fx.project
+            .join("work/check/r1/response-attempt-1.txt")
+            .is_file()
+            && fx
+                .project
+                .join("work/check/r1/response-attempt-2.txt")
+                .is_file(),
+        "per-attempt raw check responses must be preserved without clobbering attempt 1"
+    );
+
+    // M5: `produce status` on a blocked production must also report ok:false, verdict:blocked, exit 3.
+    let status_out = fx
+        .command(&["status", "--slug", SLUG])
+        .output()
+        .expect("run produce status");
+    assert_eq!(
+        status_out.status.code(),
+        Some(3),
+        "produce status on blocked cut must exit 3: {}",
+        explain(&status_out)
+    );
+    let status_json: Value = serde_json::from_slice(&status_out.stdout).expect("status json");
+    assert_eq!(status_json["ok"], false, "{status_json}");
+    assert_eq!(status_json["verdict"], "blocked", "{status_json}");
+
+    // Anti-slideshow summary is also recorded on production.json and passed to _check.
+    assert!(prod["anti_slideshow"].is_object(), "{prod}");
+    let check_prompt =
+        fs::read_to_string(fx.project.join("work/fake/check-prompt-1.txt")).expect("check prompt");
+    assert!(
+        check_prompt.contains("- Anti-slideshow:"),
+        "check prompt must include deterministic anti-slideshow telemetry: {check_prompt}"
+    );
+
+    // Failures log captures blocked check context.
+    let failures =
+        fs::read_to_string(fx.vault.join("_system/logs/failures.jsonl")).expect("failures.jsonl");
+    assert!(
+        failures.contains("\"unit_id\":\"_check\"") && failures.contains("\"clipnic_version\""),
+        "{failures}"
+    );
+}
+
+#[test]
+fn regression_p5_qc_visual_never_returns_false_green_without_media() {
+    let _machine = shared_machine();
+    let fx = fixture(&[("shot-01", 1000)], false);
+
+    // Before any render/promotion, qc visual must NOT return false-green ok:true.
+    let out = Command::new(env!("CARGO_BIN_EXE_clipnic"))
+        .args([
+            "--vault",
+            fx.vault.to_str().unwrap(),
+            "--json",
+            "qc",
+            "visual",
+            "--slug",
+            SLUG,
+        ])
+        .output()
+        .expect("run qc visual empty");
+    assert!(
+        !out.status.success(),
+        "qc visual without media must exit non-zero: {}",
+        explain(&out)
+    );
+    let json: Value = serde_json::from_slice(&out.stdout).expect("qc json");
+    assert_eq!(json["ok"], false, "{json}");
+    assert_eq!(json["status"], "no_media", "{json}");
+    assert!(json["media_path"].is_null(), "{json}");
+
+    // With explicit --input pointing to a real clip, qc visual inspects it and succeeds.
+    let sample = fx.project.join("work/sample-qc.mp4");
+    let st = Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=1:size=640x360:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+        ])
+        .arg(&sample)
+        .status()
+        .expect("ffmpeg sample");
+    assert!(st.success());
+
+    let out2 = Command::new(env!("CARGO_BIN_EXE_clipnic"))
+        .args([
+            "--vault",
+            fx.vault.to_str().unwrap(),
+            "--json",
+            "qc",
+            "visual",
+            "--slug",
+            SLUG,
+            "--input",
+            sample.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run qc visual with input");
+    assert!(
+        out2.status.success(),
+        "qc visual with valid --input must succeed: {}",
+        explain(&out2)
+    );
+    let json2: Value = serde_json::from_slice(&out2.stdout).expect("qc2 json");
+    assert_eq!(json2["ok"], true, "{json2}");
+    assert_eq!(json2["status"], "checked", "{json2}");
+    assert!(json2["media_path"].as_str().is_some(), "{json2}");
+
+    // H2: 0-byte, truncated, and plain-text inputs must NEVER return false-green ok:true.
+    let empty_mp4 = fx.project.join("work/empty.mp4");
+    fs::write(&empty_mp4, b"").expect("write empty");
+    let trunc_mp4 = fx.project.join("work/truncated.mp4");
+    let real_bytes = fs::read(&sample).expect("read sample");
+    fs::write(&trunc_mp4, &real_bytes[..real_bytes.len().min(300)]).expect("write truncated");
+    let text_file = fx.project.join("work/plain.txt");
+    fs::write(&text_file, "not a video file\n").expect("write text");
+    for bad in [&empty_mp4, &trunc_mp4, &text_file] {
+        let bad_out = Command::new(env!("CARGO_BIN_EXE_clipnic"))
+            .args([
+                "--vault",
+                fx.vault.to_str().unwrap(),
+                "--json",
+                "qc",
+                "visual",
+                "--slug",
+                SLUG,
+                "--input",
+                bad.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run qc visual bad input");
+        assert!(
+            !bad_out.status.success(),
+            "qc visual on undecodable {:?} must exit non-zero: {}",
+            bad,
+            explain(&bad_out)
+        );
+        let bj: Value = serde_json::from_slice(&bad_out.stdout).expect("bad json");
+        assert_eq!(bj["ok"], false, "{bj}");
+        assert_eq!(bj["status"], "undecodable_media", "{bj}");
+    }
+
+    // L1: symlinked ancestor directory must be refused cleanly.
+    let real_dir = fx.project.join("work/realdir");
+    fs::create_dir_all(&real_dir).expect("mkdir realdir");
+    fs::copy(&sample, real_dir.join("clip.mp4")).expect("copy clip");
+    let link_dir = fx.project.join("work/dirlink");
+    std::os::unix::fs::symlink(&real_dir, &link_dir).expect("symlink dir");
+    let anc_out = Command::new(env!("CARGO_BIN_EXE_clipnic"))
+        .args([
+            "--vault",
+            fx.vault.to_str().unwrap(),
+            "--json",
+            "qc",
+            "visual",
+            "--slug",
+            SLUG,
+            "--input",
+            link_dir.join("clip.mp4").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run qc visual symlink ancestor");
+    assert!(
+        !anc_out.status.success(),
+        "qc visual through symlinked ancestor must exit non-zero: {}",
+        explain(&anc_out)
+    );
+    let aj: Value = serde_json::from_slice(&anc_out.stdout).expect("anc json");
+    assert_eq!(aj["ok"], false, "{aj}");
+    assert_eq!(aj["status"], "invalid_input", "{aj}");
+}
+
+#[test]
+fn regression_p3_produce_workers_and_verifier_receive_mcp_isolation_flags() {
+    let _machine = shared_machine();
+    let fx = fixture(&[("shot-01", 1000)], false);
+    let (out, json) = fx.run(&[]);
+    assert!(out.status.success(), "{}", explain(&out));
+    assert_eq!(json["verdict"], "ship", "{json}");
+    let argv = fs::read_to_string(fx.project.join("work/fake/argv.log")).expect("argv.log");
+    assert!(
+        argv.contains("--disable-slash-commands"),
+        "agy produce workers/verifier must pass --disable-slash-commands: {argv}"
+    );
+    assert!(
+        argv.contains("mcp(*)") && argv.contains("mcp(*/*)"),
+        "agy produce workers/verifier must deny MCP tools via --settings: {argv}"
     );
 }

@@ -337,6 +337,9 @@ pub enum QcAction {
     Visual {
         #[arg(long)]
         slug: String,
+        /// Optional video file path to inspect (defaults to promoted deliverable, else latest production output).
+        #[arg(long)]
+        input: Option<PathBuf>,
     },
     /// Run the bounded `FFmpeg` `freezedetect` anti-slideshow gate on a video file.
     #[command(name = "anti-slideshow")]
@@ -1100,31 +1103,101 @@ pub fn handle_forensics(vault: &StudioVault, action: ForensicsAction) -> Result<
     }
 }
 
+fn is_safe_regular_media_path(path: &std::path::Path) -> bool {
+    let mut prefix = PathBuf::new();
+    for comp in path.components() {
+        prefix.push(comp.as_os_str());
+        if matches!(
+            prefix.to_str(),
+            Some("/home" | "/var/run" | "/tmp" | "/var/tmp" | "/var/lock")
+        ) {
+            continue;
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&prefix)
+            && meta.file_type().is_symlink()
+        {
+            return false;
+        }
+    }
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+}
+
+fn has_decodable_video_stream(path: &std::path::Path) -> bool {
+    let Ok(raw) = vh_media::probe_json(path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    let has_video = val
+        .get("streams")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|streams| {
+            streams.iter().any(|s| {
+                s.get("codec_type").and_then(serde_json::Value::as_str) == Some("video")
+                    && s.get("width").and_then(serde_json::Value::as_u64).unwrap_or(0) > 0
+                    && s.get("height").and_then(serde_json::Value::as_u64).unwrap_or(0) > 0
+            })
+        });
+    has_video && vh_media::verify_full_decode(path).is_ok()
+}
+
 pub fn handle_qc(vault: &StudioVault, action: QcAction) -> Result<()> {
     match action {
-        QcAction::Visual { slug } => {
+        QcAction::Visual { slug, input } => {
             let slug = ProjectSlug::parse(&slug)?;
             let proj_dir = vault.project_dir(&slug);
-            let latest_media = Ledger::open(&vault.ledger_path())
-                .ok()
-                .and_then(|ledger| ledger.list_artifacts(&slug).ok())
-                .and_then(|arts| {
-                    arts.into_iter()
-                        .map(|a| proj_dir.join(a.rel_path))
-                        .find(|p| p.is_file())
-                })
-                .or_else(|| {
-                    let deliv = proj_dir.join("deliverables");
-                    std::fs::read_dir(deliv)
-                        .ok()?
-                        .flatten()
-                        .map(|e| e.path())
-                        .filter(|p| {
-                            p.is_file()
-                                && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
-                        })
-                        .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-                });
+            let latest_media = if let Some(explicit) = input {
+                if is_safe_regular_media_path(&explicit) {
+                    Some(explicit)
+                } else {
+                    return emit_json(&serde_json::json!({
+                        "ok": false,
+                        "status": "invalid_input",
+                        "slug": slug,
+                        "media_path": null,
+                        "error": format!("input path '{}' is missing, not a regular file, or traverses a symlink", explicit.display()),
+                    }));
+                }
+            } else {
+                Ledger::open(&vault.ledger_path())
+                    .ok()
+                    .and_then(|ledger| ledger.list_artifacts(&slug).ok())
+                    .and_then(|arts| {
+                        arts.into_iter()
+                            .map(|a| proj_dir.join(a.rel_path))
+                            .find(|p| is_safe_regular_media_path(p))
+                    })
+                    .or_else(|| {
+                        let deliv = proj_dir.join("deliverables");
+                        std::fs::read_dir(deliv)
+                            .ok()?
+                            .flatten()
+                            .map(|e| e.path())
+                            .filter(|p| {
+                                is_safe_regular_media_path(p)
+                                    && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+                            })
+                            .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+                    })
+                    .or_else(|| {
+                        vh_produce::read_production_raw(&proj_dir)
+                            .ok()
+                            .flatten()
+                            .and_then(|p| p.output)
+                            .and_then(|rel| {
+                                vh_core::ConfinedPath::new(&proj_dir, std::path::Path::new(&rel))
+                                    .ok()
+                                    .map(|c| c.as_path().to_path_buf())
+                                    .filter(|p| is_safe_regular_media_path(p))
+                            })
+                    })
+                    .or_else(|| {
+                        let fallback = proj_dir.join(format!("work/out/{}.mp4", slug.as_str()));
+                        is_safe_regular_media_path(&fallback).then_some(fallback)
+                    })
+            };
             let timeline_opt = vh_timeline::TimelineHistory::load_if_exists(&proj_dir)
                 .ok()
                 .flatten()
@@ -1135,10 +1208,31 @@ pub fn handle_qc(vault: &StudioVault, action: QcAction) -> Result<()> {
                 latest_media.as_deref(),
                 timeline_opt.as_ref(),
             );
+            let Some(media_path) = latest_media else {
+                return emit_json(&serde_json::json!({
+                    "ok": false,
+                    "status": "no_media",
+                    "slug": slug,
+                    "media_path": null,
+                    "error": "no video media found for visual QC (pass --input or produce/promote a video first)",
+                    "summary": summary,
+                }));
+            };
+            if !has_decodable_video_stream(&media_path) {
+                return emit_json(&serde_json::json!({
+                    "ok": false,
+                    "status": "undecodable_media",
+                    "slug": slug,
+                    "media_path": media_path,
+                    "error": "media file has no decodable video stream or failed full decode",
+                    "summary": summary,
+                }));
+            }
             emit_json(&serde_json::json!({
                 "ok": true,
+                "status": "checked",
                 "slug": slug,
-                "media_path": latest_media,
+                "media_path": media_path,
                 "summary": summary,
             }))
         }

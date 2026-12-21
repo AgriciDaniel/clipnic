@@ -16602,6 +16602,7 @@ mod work_safety_tests {
                 output_sha256: None,
                 verdict: None,
                 check_summary: None,
+                anti_slideshow: None,
                 error: None,
                 notes: Vec::new(),
                 phases: Vec::new(),
@@ -19642,6 +19643,7 @@ mod work_safety_tests {
                     session_id: None,
                     allowed_tools: Vec::new(),
                     mcp_server_cmd: None,
+                    isolate_mcp: false,
                     studio_env: std::collections::BTreeMap::new(),
                     prepend_path: None,
                 };
@@ -19718,6 +19720,7 @@ mod work_safety_tests {
             output_sha256: None,
             verdict: None,
             check_summary: None,
+            anti_slideshow: None,
             error: None,
             notes: Vec::new(),
             phases: Vec::new(),

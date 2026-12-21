@@ -415,9 +415,22 @@ pub fn run_anti_slideshow_gate(
     input_mp4: &Path,
     cfg: &AntiSlideshowConfig,
 ) -> Result<AntiSlideshowReport, MediaError> {
+    run_anti_slideshow_gate_with_duration(input_mp4, cfg, None)
+}
+
+/// Runs the bounded `FFmpeg` `freezedetect` anti-slideshow gate on `input_mp4`, skipping
+/// the `ffprobe` duration call when `known_duration_ms` is already measured.
+pub fn run_anti_slideshow_gate_with_duration(
+    input_mp4: &Path,
+    cfg: &AntiSlideshowConfig,
+    known_duration_ms: Option<u64>,
+) -> Result<AntiSlideshowReport, MediaError> {
     reject_url_or_symlink(input_mp4)?;
     reject_symlink_ancestors_and_self(input_mp4)?;
-    let total_duration_ms = probe_duration_ms(input_mp4)?;
+    let total_duration_ms = match known_duration_ms {
+        Some(ms) => ms,
+        None => probe_duration_ms(input_mp4)?,
+    };
     let noise_db = if cfg.freeze_noise_db.is_finite() {
         cfg.freeze_noise_db.clamp(-90.0, 0.0)
     } else {

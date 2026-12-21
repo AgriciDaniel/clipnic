@@ -31,8 +31,8 @@ use vh_runtime::{EngineRunner, RunHandle, RunRequest, StreamEvent};
 use vh_timeline::{AudioTrackClip, TimelineHistory, TimelineOp};
 
 pub use model::{
-    AgentResult, CheckReport, PRODUCTION_SCHEMA_VERSION, PhaseRecord, Production,
-    ProductionState, RunRecord, ShotFix, UnitKind, UnitState, UnitStatus,
+    AgentResult, AntiSlideshowSummary, CheckReport, PRODUCTION_SCHEMA_VERSION, PhaseRecord,
+    Production, ProductionState, RunRecord, ShotFix, UnitKind, UnitState, UnitStatus,
 };
 pub use prompt::StationCard;
 
@@ -58,6 +58,7 @@ const LOCK_FILE: &str = "produce.lock";
 const CANCEL_FILE: &str = "produce.cancel";
 const CACHE_FILE: &str = ".produce-cache.json";
 const MAX_ATTEMPTS: u32 = 2;
+const MAX_CHECK_ATTEMPTS: u32 = 2;
 const MAX_ROUNDS: u32 = 2;
 const MAX_JOBS: usize = 16;
 const POLL: Duration = Duration::from_millis(100);
@@ -580,6 +581,7 @@ impl Ctx {
             session_id: None,
             allowed_tools: Vec::new(),
             mcp_server_cmd: None,
+            isolate_mcp: true,
             studio_env: vh_runtime::build_studio_env_for_run(
                 &cfg.vault_root,
                 Some(&cfg.slug),
@@ -755,6 +757,7 @@ impl ProductionHandle {
             output_sha256: None,
             verdict: None,
             check_summary: None,
+            anti_slideshow: None,
             error: None,
             notes,
             phases: Vec::new(),
@@ -2403,6 +2406,20 @@ fn run_final_check(
         finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::Cancelled, None);
         return Err(Stop::Cancelled);
     };
+    let anti_slideshow = vh_media::anti_slideshow::run_anti_slideshow_gate_with_duration(
+        out_abs,
+        &vh_media::anti_slideshow::AntiSlideshowConfig::default(),
+        Some(plated.duration_ms),
+    )
+    .ok()
+    .map(|r| AntiSlideshowSummary {
+        pass: r.pass,
+        longest_frozen_ms: r.longest_frozen_ms,
+        static_frame_ratio: r.static_frame_ratio,
+        frozen_segment_count: r.frozen_segment_count,
+        failure_reasons: r.failure_reasons,
+    });
+    ctx.shared.update(|p| p.anti_slideshow.clone_from(&anti_slideshow));
     let has_sound = ctx
         .shared
         .snapshot()
@@ -2419,6 +2436,7 @@ fn run_final_check(
         integrated_lufs,
         true_peak_dbtp,
         has_sound_master: has_sound,
+        anti_slideshow,
     };
     let card = load_station_card(&ctx.cfg.vault_root, &["final-check".to_owned()]);
     note_station_card(ctx, CHECK_UNIT_ID, &card);
@@ -2430,54 +2448,102 @@ fn run_final_check(
         &facts,
         Some(ctx.unit_timeout),
     );
-    if ctx.cancel_requested() {
-        finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::Cancelled, None);
-        return Err(Stop::Cancelled);
-    }
-    ctx.shared.unit(CHECK_UNIT_ID, |u| {
-        u.last_step = Some("starting engine".to_owned());
-    });
-    let request = ctx.verifier_request(prompt, |key| std::env::var(key).ok());
-    let handle = match ctx.runner.spawn(&request) {
-        Ok(h) => h,
-        Err(e) => {
-            let msg = format!("could not start {}: {e}", request.engine.as_str());
-            run.outcome = UnitState::EnvBroken;
-            run.error = Some(msg.clone());
-            finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::EnvBroken, None);
-            return Err(Stop::EnvBroken(msg));
+    let check_dir = ensure_plain_dir(
+        &ctx.cfg.project_dir,
+        Path::new(&format!("work/check/r{round}")),
+    )
+    .ok();
+
+    for check_attempt in 1..=MAX_CHECK_ATTEMPTS {
+        if check_attempt > 1 {
+            let started_at = begin_unit(
+                ctx,
+                CHECK_UNIT_ID,
+                check_attempt,
+                "retrying final check after parse or checker error",
+            );
+            run = RunRecord {
+                round,
+                attempt: check_attempt,
+                started_at,
+                duration_ms: 0,
+                exit_code: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                outcome: UnitState::Running,
+                error: None,
+            };
         }
-    };
-    mark_process(ctx, CHECK_UNIT_ID, &handle);
-    let end = drive_run(ctx, CHECK_UNIT_ID, &handle);
-    let response = handle.response_snapshot();
-    drop(handle);
-    run.exit_code = end.exit_code;
-    run.duration_ms = end.duration_ms;
-    run.input_tokens = end.input_tokens;
-    run.output_tokens = end.output_tokens;
-    if end.cancelled {
-        run.outcome = UnitState::Cancelled;
-        finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::Cancelled, None);
-        return Err(Stop::Cancelled);
+        if ctx.cancel_requested() {
+            finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::Cancelled, None);
+            return Err(Stop::Cancelled);
+        }
+        ctx.shared.unit(CHECK_UNIT_ID, |u| {
+            u.last_step = Some("starting engine".to_owned());
+        });
+        let request = ctx.verifier_request(prompt.clone(), |key| std::env::var(key).ok());
+        let handle = match ctx.runner.spawn(&request) {
+            Ok(h) => h,
+            Err(e) => {
+                let msg = format!("could not start {}: {e}", request.engine.as_str());
+                run.outcome = UnitState::EnvBroken;
+                run.error = Some(msg.clone());
+                finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::EnvBroken, None);
+                return Err(Stop::EnvBroken(msg));
+            }
+        };
+        mark_process(ctx, CHECK_UNIT_ID, &handle);
+        let end = drive_run(ctx, CHECK_UNIT_ID, &handle);
+        let response = handle.response_snapshot();
+        drop(handle);
+        if let Some(dir) = &check_dir {
+            let _ = write_atomic(
+                &dir.join(format!("response-attempt-{check_attempt}.txt")),
+                response.as_bytes(),
+            );
+            let _ = write_atomic(&dir.join("response.txt"), response.as_bytes());
+        }
+        run.exit_code = end.exit_code;
+        run.duration_ms = end.duration_ms;
+        run.input_tokens = end.input_tokens;
+        run.output_tokens = end.output_tokens;
+        if end.cancelled {
+            run.outcome = UnitState::Cancelled;
+            finish_unit(ctx, CHECK_UNIT_ID, run, UnitState::Cancelled, None);
+            return Err(Stop::Cancelled);
+        }
+        if end.timed_out {
+            let limit = format_timeout(ctx.unit_timeout);
+            return Err(fail(
+                run,
+                format!("final check agent timed out after {limit}; its process group was stopped"),
+            ));
+        }
+        let checker_crashed = end.exit_code != Some(0) || end.error.is_some();
+        let unparsable = !checker_crashed
+            && verify::extract_json_object::<ReviewResponse>(&response).is_none();
+        let report = if checker_crashed {
+            blocked(format!(
+                "checker exited with {:?}. {}",
+                end.exit_code,
+                end.error.unwrap_or_default()
+            ))
+        } else {
+            validate_review(ctx, &response)
+        };
+        if check_attempt < MAX_CHECK_ATTEMPTS && (checker_crashed || unparsable) {
+            run.outcome = UnitState::Failed;
+            run.error = Some(report.summary);
+            ctx.shared.unit(CHECK_UNIT_ID, |u| {
+                u.process = None;
+                u.error.clone_from(&run.error);
+                u.runs.push(run.clone());
+            });
+            continue;
+        }
+        return finish_review(ctx, plated, run, report, sheets.first().map(String::as_str));
     }
-    if end.timed_out {
-        let limit = format_timeout(ctx.unit_timeout);
-        return Err(fail(
-            run,
-            format!("final check agent timed out after {limit}; its process group was stopped"),
-        ));
-    }
-    let report = if end.exit_code == Some(0) && end.error.is_none() {
-        validate_review(ctx, &response)
-    } else {
-        blocked(format!(
-            "checker exited with {:?}. {}",
-            end.exit_code,
-            end.error.unwrap_or_default()
-        ))
-    };
-    finish_review(ctx, plated, run, report, sheets.first().map(String::as_str))
+    unreachable!("MAX_CHECK_ATTEMPTS >= 1")
 }
 
 fn finish_review(
@@ -2496,12 +2562,32 @@ fn finish_review(
         return Err(Stop::Failed(msg));
     }
     record_verdict(ctx, &report, &plated.sha, sheet);
-    run.outcome = UnitState::Ok;
+    let final_state = if report.verdict == "blocked" {
+        run.outcome = UnitState::Blocked;
+        run.error = Some(report.summary.clone());
+        vh_core::failure::record_with_context(
+            &ctx.cfg.vault_root,
+            "produce",
+            "final-check",
+            &vh_core::failure::FailureContext {
+                subcommand: Some("run".to_owned()),
+                exit_code: Some(3),
+                errno: None,
+                project_slug: Some(ctx.cfg.slug.clone()),
+                unit_id: Some(CHECK_UNIT_ID.to_owned()),
+                message: Some(report.summary.clone()),
+            },
+        );
+        UnitState::Blocked
+    } else {
+        run.outcome = UnitState::Ok;
+        UnitState::Ok
+    };
     finish_unit(
         ctx,
         CHECK_UNIT_ID,
         run,
-        UnitState::Ok,
+        final_state,
         Some((CHECK_REL.to_owned(), None)),
     );
     Ok(report)
@@ -3256,6 +3342,25 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn regression_p3_produce_requests_enable_mcp_isolation() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let ctx = fixture(tmp.path());
+        let shot_req = ctx.run_request("render shot".to_owned(), ExecutionMode::Auto);
+        assert!(
+            shot_req.isolate_mcp,
+            "shot worker requests must enable MCP isolation"
+        );
+        let verifier_req = ctx.verifier_request("check cut".to_owned(), |k| {
+            (k == "CLIPNIC_VERIFIER_ENGINE").then(|| "claude".to_owned())
+        });
+        assert!(
+            verifier_req.isolate_mcp,
+            "verifier requests must enable MCP isolation"
+        );
+        assert_eq!(verifier_req.engine, EngineKind::Claude);
     }
 }
 

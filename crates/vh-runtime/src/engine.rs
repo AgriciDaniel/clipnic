@@ -606,10 +606,50 @@ impl TempMcpConfigGuard {
         &self.path
     }
 
+    /// Writes a per-run unique `0600` empty `{"mcpServers":{}}` JSON file under
+    /// `std::env::temp_dir()` for strict `Claude` MCP isolation.
+    pub fn write_empty_claude_mcp_config() -> Result<Self, RuntimeError> {
+        Self::write_claude_mcp_payload(&serde_json::json!({ "mcpServers": {} }))
+    }
+
     /// Writes a per-run unique `0600` JSON file under `std::env::temp_dir()` for `Claude` `--mcp-config`.
     pub fn write_claude_mcp_config(
         attachment: &McpStdioAttachment,
     ) -> Result<Self, RuntimeError> {
+        let server_name = if attachment.name.trim().is_empty() {
+            "clipnic"
+        } else {
+            attachment.name.trim()
+        };
+
+        let mut filtered_env = BTreeMap::new();
+        for (key, value) in &attachment.env {
+            if !is_scrubbed_env_key(key)
+                && !key.eq_ignore_ascii_case("PATH")
+                && !key.eq_ignore_ascii_case("CLIPNIC_CALLER_PROVIDER")
+                && !value.contains('\0')
+            {
+                filtered_env.insert(key.clone(), value.clone());
+            }
+        }
+        filtered_env.insert("CLIPNIC_CALLER_PROVIDER".to_owned(), "claude".to_owned());
+
+        let mut servers = serde_json::Map::new();
+        servers.insert(
+            server_name.to_owned(),
+            serde_json::json!({
+                "command": attachment.command.to_string_lossy(),
+                "args": attachment.args,
+                "env": filtered_env,
+            }),
+        );
+        let payload = serde_json::json!({
+            "mcpServers": servers,
+        });
+        Self::write_claude_mcp_payload(&payload)
+    }
+
+    fn write_claude_mcp_payload(payload: &Value) -> Result<Self, RuntimeError> {
         use std::io::Write as _;
 
         let pid = std::process::id();
@@ -642,37 +682,7 @@ impl TempMcpConfigGuard {
             }
         }
 
-        let server_name = if attachment.name.trim().is_empty() {
-            "clipnic"
-        } else {
-            attachment.name.trim()
-        };
-
-        let mut filtered_env = BTreeMap::new();
-        for (key, value) in &attachment.env {
-            if !is_scrubbed_env_key(key)
-                && !key.eq_ignore_ascii_case("PATH")
-                && !key.eq_ignore_ascii_case("CLIPNIC_CALLER_PROVIDER")
-                && !value.contains('\0')
-            {
-                filtered_env.insert(key.clone(), value.clone());
-            }
-        }
-        filtered_env.insert("CLIPNIC_CALLER_PROVIDER".to_owned(), "claude".to_owned());
-
-        let mut servers = serde_json::Map::new();
-        servers.insert(
-            server_name.to_owned(),
-            serde_json::json!({
-                "command": attachment.command.to_string_lossy(),
-                "args": attachment.args,
-                "env": filtered_env,
-            }),
-        );
-        let payload = serde_json::json!({
-            "mcpServers": servers,
-        });
-        let bytes = serde_json::to_vec_pretty(&payload)
+        let bytes = serde_json::to_vec_pretty(payload)
             .map_err(|err| RuntimeError::McpConfigWrite(std::io::Error::other(err)))?;
         file.write_all(&bytes)
             .map_err(RuntimeError::McpConfigWrite)?;
@@ -716,6 +726,8 @@ pub struct RunRequest {
     pub session_id: Option<String>,
     pub allowed_tools: Vec<String>,
     pub mcp_server_cmd: Option<McpStdioAttachment>,
+    /// When `true`, isolate this run from ambient user MCP servers and cloud connectors.
+    pub isolate_mcp: bool,
     pub studio_env: BTreeMap<String, String>,
     pub prepend_path: Option<PathBuf>,
 }
@@ -741,9 +753,17 @@ impl RunRequest {
             session_id,
             allowed_tools: Vec::new(),
             mcp_server_cmd: None,
+            isolate_mcp: false,
             studio_env: BTreeMap::new(),
             prepend_path: None,
         }
+    }
+
+    /// Enables strict isolation from ambient user MCP servers and cloud connectors.
+    #[must_use]
+    pub fn with_isolated_mcp(mut self, isolate: bool) -> Self {
+        self.isolate_mcp = isolate;
+        self
     }
 
     /// Attaches a per-run stdio `MCP` 2.0 server to this run request.
@@ -790,6 +810,7 @@ pub struct RunHandle {
     pub rx: mpsc::Receiver<StreamEvent>,
     control: RunControl,
     response_buf: Arc<Mutex<BoundedUtf8Buffer>>,
+    final_result: Arc<Mutex<Option<String>>>,
     _mcp_config_guard: Option<TempMcpConfigGuard>,
 }
 
@@ -814,6 +835,11 @@ impl RunHandle {
     }
 
     pub fn response_snapshot(&self) -> String {
+        if let Ok(guard) = self.final_result.lock()
+            && let Some(final_text) = guard.as_deref()
+        {
+            return final_text.to_owned();
+        }
         self.response_buf
             .lock()
             .map_or_else(|_| String::new(), |guard| guard.snapshot())
@@ -988,6 +1014,7 @@ impl EngineRunner {
 
         let control = RunControl::new(child.id());
         let response_buf = Arc::new(Mutex::new(BoundedUtf8Buffer::response()));
+        let final_result: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         lock_unpoisoned(&self.active).insert(run_id, control.clone());
 
@@ -995,6 +1022,7 @@ impl EngineRunner {
         let active_ref = Arc::clone(&self.active);
         let control_bg = control.clone();
         let resp_bg = Arc::clone(&response_buf);
+        let final_result_bg = Arc::clone(&final_result);
         let fallback = request
             .as_ref()
             .filter(|r| r.engine == EngineKind::Codex)
@@ -1050,9 +1078,30 @@ impl EngineRunner {
                         if control_bg.is_cancelled() {
                             break 'read;
                         }
+                        if line.truncated {
+                            if is_truncated_result_prefix(&line.text) {
+                                let msg = "oversized final result line exceeded 512 KiB stdout capture cap".to_owned();
+                                tracing::warn!(
+                                    engine = engine.as_str(),
+                                    bytes = line.text.len(),
+                                    "{msg}"
+                                );
+                                stream_error = Some(msg);
+                                break 'read;
+                            }
+                            tracing::warn!(
+                                engine = engine.as_str(),
+                                bytes = line.text.len(),
+                                "dropping oversized truncated NDJSON stdout line"
+                            );
+                            continue 'read;
+                        }
+                        let line = line.text;
 
                         let is_result = matches!(engine, EngineKind::Claude | EngineKind::Agy)
                             && is_result_line(&line);
+                        let is_codex_final_msg = engine == EngineKind::Codex
+                            && is_codex_completed_agent_message_line(&line);
                         let parsed = if let Some(tx) = &writer {
                             let events = protocol.parse(engine, &line, tx, &mut stream_error);
                             if protocol.done && engine != EngineKind::Claude {
@@ -1066,9 +1115,29 @@ impl EngineRunner {
                             parse_ndjson_line(engine, &line)
                         };
 
+                        let mut saw_result_text = false;
+                        let mut saw_result_error = false;
                         for ev in parsed {
                             match &ev {
                                 StreamEvent::TextDelta(delta) => {
+                                    if is_result
+                                        && matches!(engine, EngineKind::Claude | EngineKind::Agy)
+                                    {
+                                        saw_result_text = true;
+                                        if let Ok(mut final_guard) = final_result_bg.lock() {
+                                            *final_guard = Some(
+                                                truncate_utf8_prefix(delta, MAX_RESPONSE_BYTES)
+                                                    .to_owned(),
+                                            );
+                                        }
+                                    } else if is_codex_final_msg
+                                        && let Ok(mut final_guard) = final_result_bg.lock()
+                                    {
+                                        *final_guard = Some(
+                                            truncate_utf8_prefix(delta, MAX_RESPONSE_BYTES)
+                                                .to_owned(),
+                                        );
+                                    }
                                     if is_result && saw_text_delta {
                                         continue;
                                     }
@@ -1095,6 +1164,9 @@ impl EngineRunner {
                                     error: Some(err_msg),
                                     ..
                                 } => {
+                                    if is_result {
+                                        saw_result_error = true;
+                                    }
                                     stream_error = Some(err_msg.clone());
                                     continue;
                                 }
@@ -1104,6 +1176,15 @@ impl EngineRunner {
                                 control_bg.cancel();
                                 break 'read;
                             }
+                        }
+                        if is_result
+                            && matches!(engine, EngineKind::Claude | EngineKind::Agy)
+                            && !saw_result_text
+                            && !saw_result_error
+                            && let Ok(mut final_guard) = final_result_bg.lock()
+                        {
+                            // An empty authoritative final result must not fall back to earlier draft prose.
+                            *final_guard = Some(String::new());
                         }
                         if is_result && engine == EngineKind::Claude {
                             saw_text_delta = false;
@@ -1205,6 +1286,7 @@ impl EngineRunner {
             rx: receiver,
             control,
             response_buf,
+            final_result,
             _mcp_config_guard: mcp_config_guard,
         })
     }
@@ -1432,7 +1514,18 @@ fn claude_command(
         cmd.args(["--resume", sid]);
     }
     if let Some(config_path) = mcp_config_path {
+        if req.isolate_mcp {
+            cmd.arg("--strict-mcp-config");
+        }
         cmd.arg("--mcp-config").arg(config_path);
+    } else if req.isolate_mcp {
+        cmd.args(["--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#]);
+    }
+    if req.isolate_mcp {
+        cmd.arg("--disable-slash-commands");
+        if req.mcp_server_cmd.is_none() {
+            cmd.args(["--disallowedTools", "mcp__*"]);
+        }
     }
     if live {
         cmd.args(["--input-format", "stream-json", "--replay-user-messages"]);
@@ -1440,6 +1533,9 @@ fn claude_command(
         cmd.args(["--", &req.prompt]);
     }
     apply_run_env(&mut cmd, req);
+    if req.isolate_mcp {
+        cmd.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+    }
     cmd
 }
 
@@ -1491,6 +1587,9 @@ pub fn build_codex_cmd(binary: &Path, req: &RunRequest) -> Command {
         if req.execution_mode == ExecutionMode::Auto {
             cmd.args(["-c", "approval_policy=\"never\""]);
         }
+        if req.isolate_mcp {
+            cmd.args(["--ignore-user-config", "-c", "features.apps=false"]);
+        }
         if let Some(mcp) = &req.mcp_server_cmd {
             append_codex_mcp_overrides(&mut cmd, mcp);
         }
@@ -1517,6 +1616,9 @@ pub fn build_codex_cmd(binary: &Path, req: &RunRequest) -> Command {
             cmd.args(["-m", selected_model]);
         }
         apply_effort(&mut cmd);
+        if req.isolate_mcp {
+            cmd.args(["--ignore-user-config", "-c", "features.apps=false"]);
+        }
         if let Some(mcp) = &req.mcp_server_cmd {
             append_codex_mcp_overrides(&mut cmd, mcp);
         }
@@ -1567,6 +1669,13 @@ pub fn build_agy_cmd(binary: &Path, req: &RunRequest) -> Command {
     if let Some(sid) = session_id {
         cmd.args(["--resume", sid]);
     }
+    if req.isolate_mcp {
+        cmd.args([
+            "--disable-slash-commands",
+            "--settings",
+            r#"{"disableSlashCommands":true,"permissions":{"deny":["mcp(*)","mcp(*/*)"]}}"#,
+        ]);
+    }
     cmd.arg(format!("-p={prompt_payload}"));
 
     if let Some(mcp) = &req.mcp_server_cmd {
@@ -1587,9 +1696,12 @@ pub fn build_agy_cmd(binary: &Path, req: &RunRequest) -> Command {
 
 /// Builds the per-run subprocess command and writes any scoped temp `MCP` config file.
 pub fn prepare_command(binary: &Path, req: &RunRequest) -> Result<PreparedCommand, RuntimeError> {
-    let mcp_config_guard = match (req.engine, &req.mcp_server_cmd) {
-        (EngineKind::Claude, Some(attachment)) => {
+    let mcp_config_guard = match (req.engine, &req.mcp_server_cmd, req.isolate_mcp) {
+        (EngineKind::Claude, Some(attachment), _) => {
             Some(TempMcpConfigGuard::write_claude_mcp_config(attachment)?)
+        }
+        (EngineKind::Claude, None, true) => {
+            Some(TempMcpConfigGuard::write_empty_claude_mcp_config()?)
         }
         _ => None,
     };
@@ -1630,6 +1742,10 @@ pub fn parse_ndjson_line(engine: EngineKind, line: &str) -> Vec<StreamEvent> {
     }
 
     let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        // Never emit broken/truncated JSON fragments as assistant text deltas.
+        if trimmed.starts_with('{') {
+            return Vec::new();
+        }
         return vec![StreamEvent::TextDelta(format!("{line}\n"))];
     };
     if !val.is_object() {
@@ -2597,6 +2713,32 @@ fn is_result_line(line: &str) -> bool {
     })
 }
 
+fn is_truncated_result_prefix(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if !trimmed.starts_with('{') {
+        return false;
+    }
+    let head = truncate_utf8_prefix(trimmed, 256);
+    head.contains("\"type\":\"result\"")
+        || head.contains("\"type\": \"result\"")
+        || head.contains("\"event\":\"result\"")
+        || head.contains("\"event\": \"result\"")
+}
+
+fn is_codex_completed_agent_message_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('{') {
+        return false;
+    }
+    serde_json::from_str::<Value>(trimmed).is_ok_and(|v| {
+        v.get("type").and_then(Value::as_str) == Some("item.completed")
+            && v.get("item")
+                .and_then(|item| item.get("type"))
+                .and_then(Value::as_str)
+                == Some("agent_message")
+    })
+}
+
 fn non_empty_str(val: Option<&Value>) -> Option<&str> {
     val.and_then(Value::as_str).filter(|s| !s.trim().is_empty())
 }
@@ -2737,9 +2879,14 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     out
 }
 
+struct BoundedLine {
+    text: String,
+    truncated: bool,
+}
+
 // A blocked pipe read must not prevent the owner of the child from timing out
 // the handshake. Keep backpressure and the original direct reader for CLI runs.
-type NextLine = Box<dyn FnMut(Option<Instant>) -> Result<Option<String>, &'static str>>;
+type NextLine = Box<dyn FnMut(Option<Instant>) -> Result<Option<BoundedLine>, &'static str>>;
 
 fn stdout_lines(stdout: std::process::ChildStdout, rpc: bool) -> NextLine {
     const TIMEOUT: &str = "no turn/started within 30 seconds";
@@ -2778,7 +2925,10 @@ fn stdout_lines(stdout: std::process::ChildStdout, rpc: bool) -> NextLine {
         } else {
             rx.recv().ok()
         };
-        if line.as_ref().is_some_and(|s| s.len() > LIMIT) {
+        if line
+            .as_ref()
+            .is_some_and(|s| s.truncated || s.text.len() > LIMIT)
+        {
             return Err("app-server response exceeded 8 MiB");
         }
         Ok(line)
@@ -2789,9 +2939,10 @@ fn read_bounded_line<R: BufRead>(
     reader: &mut R,
     buf: &mut Vec<u8>,
     max_bytes: usize,
-) -> Option<String> {
+) -> Option<BoundedLine> {
     buf.clear();
     let mut total = 0usize;
+    let mut truncated = false;
     loop {
         let Ok(available) = reader.fill_buf() else {
             return None;
@@ -2809,6 +2960,11 @@ fn read_bounded_line<R: BufRead>(
             let room = max_bytes - buf.len();
             let take = copy_slice.len().min(room);
             buf.extend_from_slice(&copy_slice[..take]);
+            if copy_slice.len() > room {
+                truncated = true;
+            }
+        } else if !copy_slice.is_empty() {
+            truncated = true;
         }
         total += consume;
         reader.consume(consume);
@@ -2819,7 +2975,10 @@ fn read_bounded_line<R: BufRead>(
     if buf.last() == Some(&b'\r') {
         buf.pop();
     }
-    Some(String::from_utf8_lossy(buf).into_owned())
+    Some(BoundedLine {
+        text: String::from_utf8_lossy(buf).into_owned(),
+        truncated,
+    })
 }
 
 fn read_bounded_stderr<R: Read>(stderr: Option<R>) -> String {
@@ -3168,6 +3327,7 @@ mod tests {
             session_id: None,
             allowed_tools: Vec::new(),
             mcp_server_cmd: None,
+            isolate_mcp: false,
             studio_env: BTreeMap::new(),
             prepend_path: None,
         };
@@ -3194,6 +3354,7 @@ mod tests {
                 session_id: None,
                 allowed_tools: Vec::new(),
                 mcp_server_cmd: None,
+                isolate_mcp: false,
                 studio_env: BTreeMap::new(),
                 prepend_path: None,
             };
@@ -3688,6 +3849,7 @@ mod tests {
             session_id: None,
             allowed_tools: Vec::new(),
             mcp_server_cmd: None,
+            isolate_mcp: false,
             studio_env: BTreeMap::new(),
             prepend_path: None,
         }
@@ -4236,6 +4398,250 @@ mod tests {
         assert!(
             !config_path.exists(),
             "dropping RunHandle must remove temporary MCP config file"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn regression_p1_oversized_base64_tool_result_does_not_drop_claude_verdict() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        // Broken `{`-prefixed JSON fragments must never leak into assistant TextDelta.
+        assert!(
+            parse_ndjson_line(EngineKind::Claude, r#"{"type":"user","truncated":true"#).is_empty(),
+            "truncated JSON object line must not emit TextDelta"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("fake-claude-p1.sh");
+        // Emit a >600 KiB single-line base64 image tool_result (exceeding the 512 KiB stdout line
+        // cap, exactly matching a >393 KB contact sheet PNG) followed by a valid Claude revise verdict.
+        let body = r#"#!/usr/bin/env bash
+printf '%s\n' '{"type":"system","session_id":"p1-sess"}'
+printf '%s' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"'
+head -c 600000 /dev/zero | tr '\0' 'A'
+printf '%s\n' '"}}]}]}}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"{\"verdict\":\"revise\",\"summary\":\"Fix s04 backdrop.\",\"shots\":[{\"shot_id\":\"s04\",\"fix\":\"Darken backdrop.\"}]}"}]}}'
+printf '%s\n' '{"type":"result","is_error":false,"session_id":"p1-sess","result":"{\"verdict\":\"revise\",\"summary\":\"Fix s04 backdrop.\",\"shots\":[{\"shot_id\":\"s04\",\"fix\":\"Darken backdrop.\"}]}"}'
+"#;
+        std::fs::write(&script, body).expect("write script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+
+        let mut cmd = Command::new(&script);
+        cmd.current_dir(dir.path());
+        let runner = EngineRunner::new();
+        let handle = runner
+            .spawn_prepared_command(EngineKind::Claude, cmd, None)
+            .expect("spawn fake claude");
+        let mut saw_finished = false;
+        while let Ok(ev) = handle.rx.recv_timeout(Duration::from_secs(10)) {
+            if matches!(ev, StreamEvent::Finished { ok: true, .. }) {
+                saw_finished = true;
+                break;
+            }
+        }
+        assert!(saw_finished, "expected Finished ok:true");
+        let response = handle.response_snapshot();
+        assert!(
+            !response.contains("AAAAAAAA"),
+            "oversized base64 line poisoned response buffer (len={})",
+            response.len()
+        );
+        let parsed: serde_json::Value =
+            serde_json::from_str(response.trim()).expect("clean JSON verdict preserved");
+        assert_eq!(parsed["verdict"], "revise");
+        assert_eq!(parsed["shots"][0]["shot_id"], "s04");
+
+        // M1 (Claude empty final result): must NOT fall back to an earlier draft ship JSON.
+        let empty_claude = dir.path().join("fake-claude-empty-result.sh");
+        let empty_body = r#"#!/usr/bin/env bash
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"{\"verdict\":\"ship\",\"summary\":\"draft\",\"shots\":[]}"}]}}'
+printf '%s\n' '{"type":"result","is_error":false,"session_id":"p1-empty","result":""}'
+"#;
+        std::fs::write(&empty_claude, empty_body).expect("write empty claude");
+        std::fs::set_permissions(&empty_claude, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let mut cmd2 = Command::new(&empty_claude);
+        cmd2.current_dir(dir.path());
+        let h2 = runner
+            .spawn_prepared_command(EngineKind::Claude, cmd2, None)
+            .expect("spawn empty claude");
+        while let Ok(ev) = h2.rx.recv_timeout(Duration::from_secs(10)) {
+            if matches!(ev, StreamEvent::Finished { .. }) {
+                break;
+            }
+        }
+        assert_eq!(
+            h2.response_snapshot(),
+            "",
+            "empty Claude final result must not fall back to draft prose"
+        );
+
+        // M1 (Agy): draft ship before final prose/revise must return ONLY the final result.
+        let agy_script = dir.path().join("fake-agy-m1.sh");
+        let agy_body = r#"#!/usr/bin/env bash
+printf '%s\n' '{"event":"step_update","step_type":"text","text_delta":"{\"verdict\":\"ship\",\"summary\":\"draft\",\"shots\":[]}"}'
+printf '%s\n' '{"event":"result","result":{"status":"OK","response":"I could not open the sheets, so I cannot judge the cut."}}'
+"#;
+        std::fs::write(&agy_script, agy_body).expect("write agy script");
+        std::fs::set_permissions(&agy_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let mut cmd3 = Command::new(&agy_script);
+        cmd3.current_dir(dir.path());
+        let h3 = runner
+            .spawn_prepared_command(EngineKind::Agy, cmd3, None)
+            .expect("spawn fake agy");
+        while let Ok(ev) = h3.rx.recv_timeout(Duration::from_secs(10)) {
+            if matches!(ev, StreamEvent::Finished { .. }) {
+                break;
+            }
+        }
+        assert_eq!(
+            h3.response_snapshot(),
+            "I could not open the sheets, so I cannot judge the cut."
+        );
+
+        // M1 (Codex): last completed agent_message wins over earlier draft + >600 KiB command output.
+        let codex_script = dir.path().join("fake-codex-m1.sh");
+        let codex_body = r#"#!/usr/bin/env bash
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"ship\",\"summary\":\"draft\",\"shots\":[]}"}}'
+printf '%s' '{"type":"item.completed","item":{"type":"command_execution","command":"ls","output":"'
+head -c 600000 /dev/zero | tr '\0' 'B'
+printf '%s\n' '"}}'
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"revise\",\"summary\":\"Fix s06.\",\"shots\":[{\"shot_id\":\"s06\",\"fix\":\"Brighten text.\"}]}"}}'
+"#;
+        std::fs::write(&codex_script, codex_body).expect("write codex script");
+        std::fs::set_permissions(&codex_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let mut cmd4 = Command::new(&codex_script);
+        cmd4.current_dir(dir.path());
+        let h4 = runner
+            .spawn_prepared_command(EngineKind::Codex, cmd4, None)
+            .expect("spawn fake codex");
+        while let Ok(ev) = h4.rx.recv_timeout(Duration::from_secs(10)) {
+            if matches!(ev, StreamEvent::Finished { .. }) {
+                break;
+            }
+        }
+        let codex_resp: serde_json::Value =
+            serde_json::from_str(h4.response_snapshot().trim()).expect("codex final verdict");
+        assert_eq!(codex_resp["verdict"], "revise");
+        assert_eq!(codex_resp["shots"][0]["shot_id"], "s06");
+
+        // M7: oversized final result line surfaces an explicit capture error instead of hanging/hiding.
+        let big_res = dir.path().join("fake-claude-big-result.sh");
+        let big_body = r#"#!/usr/bin/env bash
+printf '%s' '{"type":"result","is_error":false,"result":"'
+head -c 600000 /dev/zero | tr '\0' 'Z'
+printf '%s\n' '"}'
+"#;
+        std::fs::write(&big_res, big_body).expect("write big result");
+        std::fs::set_permissions(&big_res, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let mut cmd5 = Command::new(&big_res);
+        cmd5.current_dir(dir.path());
+        let h5 = runner
+            .spawn_prepared_command(EngineKind::Claude, cmd5, None)
+            .expect("spawn big result");
+        let mut big_err = None;
+        while let Ok(ev) = h5.rx.recv_timeout(Duration::from_secs(10)) {
+            if let StreamEvent::Finished { ok, error, .. } = ev {
+                assert!(!ok, "oversized final result must finish with ok=false");
+                big_err = error;
+                break;
+            }
+        }
+        assert!(
+            big_err
+                .as_deref()
+                .is_some_and(|e| e.contains("exceeded 512 KiB")),
+            "expected explicit 512 KiB capture error, got: {big_err:?}"
+        );
+    }
+
+    #[test]
+    fn regression_p3_isolated_mcp_blocks_ambient_servers_and_connectors_across_engines() {
+        // 1. Claude: strict empty 0600 temp MCP config + disallowed mcp__* + cloud connectors off,
+        // without stripping user settings guardrails (--setting-sources "").
+        let claude_req = sample_run_request(EngineKind::Claude).with_isolated_mcp(true);
+        let prepared =
+            prepare_command(Path::new("/usr/bin/claude"), &claude_req).expect("prepare claude");
+        let cfg_path = prepared
+            .mcp_config_guard
+            .as_ref()
+            .expect("isolated Claude run must create empty 0600 MCP config")
+            .path()
+            .to_path_buf();
+        let raw_cfg = std::fs::read_to_string(&cfg_path).expect("read empty mcp config");
+        let cfg_json: serde_json::Value = serde_json::from_str(&raw_cfg).expect("valid json");
+        assert_eq!(cfg_json, serde_json::json!({ "mcpServers": {} }));
+        let args = command_args(&prepared.command);
+        let envs = command_env_map(&prepared.command);
+        assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--mcp-config" && w[1] == cfg_path.to_string_lossy()),
+            "{args:?}"
+        );
+        assert!(
+            !args.iter().any(|a| a == "--setting-sources"),
+            "must preserve user settings hooks/deny guardrails: {args:?}"
+        );
+        assert!(
+            args.iter().any(|a| a == "--disable-slash-commands"),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--disallowedTools" && w[1] == "mcp__*"),
+            "{args:?}"
+        );
+        assert_eq!(
+            envs.get("ENABLE_CLAUDEAI_MCP_SERVERS")
+                .and_then(|v| v.as_deref()),
+            Some("false")
+        );
+        drop(prepared);
+        assert!(!cfg_path.exists(), "temp empty MCP config must clean up on Drop");
+
+        // 2. Agy: session settings deny all MCP tools and disable slash commands.
+        let agy_req = sample_run_request(EngineKind::Agy).with_isolated_mcp(true);
+        let agy_args = command_args(&build_agy_cmd(Path::new("/usr/bin/agy"), &agy_req));
+        assert!(
+            agy_args.iter().any(|a| a == "--disable-slash-commands"),
+            "{agy_args:?}"
+        );
+        let settings_val = agy_args
+            .windows(2)
+            .find(|w| w[0] == "--settings")
+            .map(|w| w[1].as_str())
+            .expect("agy isolated run must pass --settings");
+        let settings_json: serde_json::Value =
+            serde_json::from_str(settings_val).expect("valid agy settings json");
+        let deny = settings_json["permissions"]["deny"]
+            .as_array()
+            .expect("permissions.deny array");
+        assert!(deny.iter().any(|v| v == "mcp(*)"), "{settings_json}");
+        assert!(deny.iter().any(|v| v == "mcp(*/*)"), "{settings_json}");
+
+        // 3. Codex: skip user config.toml (--ignore-user-config) so ambient MCP servers are never loaded,
+        // and disable cloud apps (-c features.apps=false).
+        let codex_req = sample_run_request(EngineKind::Codex).with_isolated_mcp(true);
+        let codex_args = command_args(&build_codex_cmd(Path::new("/usr/bin/codex"), &codex_req));
+        assert!(
+            codex_args.iter().any(|a| a == "--ignore-user-config"),
+            "{codex_args:?}"
+        );
+        assert!(
+            !codex_args.iter().any(|a| a == "mcp_servers={}"),
+            "must not use no-op -c mcp_servers={{}}: {codex_args:?}"
+        );
+        assert!(
+            codex_args
+                .windows(2)
+                .any(|w| w[0] == "-c" && w[1] == "features.apps=false"),
+            "{codex_args:?}"
         );
     }
 }

@@ -42,7 +42,7 @@ impl TileState {
             UnitState::Running => Self::Making,
             UnitState::Checking => Self::Checking,
             UnitState::Ok | UnitState::Cached => Self::Ready,
-            UnitState::Failed => Self::NeedsFix,
+            UnitState::Blocked | UnitState::Failed => Self::NeedsFix,
             UnitState::EnvBroken => Self::ToolProblem,
             UnitState::Cancelled => Self::Stopped,
         }
@@ -297,6 +297,7 @@ mod tests {
             output_sha256: None,
             verdict: None,
             check_summary: None,
+            anti_slideshow: None,
             error: None,
             notes: Vec::new(),
             phases: Vec::new(),

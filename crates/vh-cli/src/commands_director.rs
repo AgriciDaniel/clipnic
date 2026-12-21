@@ -54,6 +54,18 @@ pub enum DirectorAction {
     },
 }
 
+impl DirectorAction {
+    pub(crate) fn failure_context(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Self::OpticsPresets => ("optics-presets", None),
+            Self::Init { slug, .. } => ("init", Some(slug.as_str())),
+            Self::Validate { slug } => ("validate", Some(slug.as_str())),
+            Self::PlanShots { slug } => ("plan-shots", Some(slug.as_str())),
+            Self::Assemble { slug, .. } => ("assemble", Some(slug.as_str())),
+        }
+    }
+}
+
 pub(crate) fn require_regular_project_dir(vault: &StudioVault, slug: &ProjectSlug) -> Result<PathBuf> {
     let vault_root = vault.root();
     let Ok(root_meta) = std::fs::symlink_metadata(vault_root) else {

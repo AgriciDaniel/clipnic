@@ -2481,10 +2481,14 @@ pub fn handle_approval(vault: &StudioVault, action: ApprovalAction) -> Result<()
     }
 }
 
-pub fn handle_verify(vault: &StudioVault, slug: &str) -> Result<()> {
+pub fn handle_verify(
+    vault: &StudioVault,
+    slug: &str,
+    input: Option<&std::path::Path>,
+) -> Result<()> {
     let slug = ProjectSlug::parse(slug)?;
     let mut ledger = Ledger::open(&vault.ledger_path())?;
-    let card = vh_score::evaluate_project(vault, &ledger, &slug)?;
+    let card = vh_score::evaluate_project_with_input(vault, &ledger, &slug, input)?;
     let payload = serde_json::to_string(&card)?;
     let seq = ledger.record_scorecard(
         &slug,

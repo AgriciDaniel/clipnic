@@ -185,6 +185,9 @@ pub(crate) enum Commands {
     Verify {
         #[arg(long)]
         slug: String,
+        /// Optional pre-promotion video file path to verify explicitly.
+        #[arg(long)]
+        input: Option<PathBuf>,
     },
     /// Inspect latest scorecards and historical ledger scorecard events.
     Scorecard {
@@ -330,6 +333,10 @@ pub(crate) enum Commands {
 
 static EMITTED_NOT_OK: AtomicBool = AtomicBool::new(false);
 static COMPACT_JSON_OUTPUT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn emitted_not_ok() -> bool {
+    EMITTED_NOT_OK.load(Ordering::Relaxed)
+}
 
 pub(crate) fn emit_json(value: &serde_json::Value) -> Result<()> {
     if value.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
@@ -489,9 +496,41 @@ fn failure_errno(err: &anyhow::Error) -> Option<i32> {
     vh_core::failure::raw_errno(err.chain())
 }
 
+fn extract_cli_context(command: &Commands) -> (Option<String>, Option<String>) {
+    match command {
+        Commands::Verify { slug, .. } | Commands::Deliver { slug, .. } => {
+            (None, Some(slug.clone()))
+        }
+        Commands::Produce { action } => match action {
+            ProduceAction::Run(a) => (Some("run".to_owned()), Some(a.slug_str().to_owned())),
+            ProduceAction::Start(a) => (Some("start".to_owned()), Some(a.slug_str().to_owned())),
+            ProduceAction::Status { slug } => (Some("status".to_owned()), Some(slug.clone())),
+            ProduceAction::Cancel { slug } => (Some("cancel".to_owned()), Some(slug.clone())),
+        },
+        Commands::Qc { action } => match action {
+            QcAction::Visual { slug, .. } => (Some("visual".to_owned()), Some(slug.clone())),
+            QcAction::AntiSlideshow { .. } => (Some("anti-slideshow".to_owned()), None),
+            QcAction::Caption { slug, .. } => (Some("caption".to_owned()), slug.clone()),
+        },
+        Commands::Director { action } => {
+            let (sub, slug) = action.failure_context();
+            (Some(sub.to_owned()), slug.map(str::to_owned))
+        }
+        Commands::Timeline { action } => {
+            let (sub, slug) = action.failure_context();
+            (Some(sub.to_owned()), slug.map(str::to_owned))
+        }
+        Commands::Project { .. } => (Some("project".to_owned()), None),
+        Commands::AuditMcp(_) => (Some("audit-mcp".to_owned()), None),
+        Commands::Sculta { .. } => (Some("sculta".to_owned()), None),
+        _ => (None, None),
+    }
+}
+
 fn run_cli(cli: Cli) -> Result<i32> {
     COMPACT_JSON_OUTPUT.store(cli.json, Ordering::Relaxed);
     let vault_root = resolve_vault(cli.vault);
+    let (subcommand, project_slug) = extract_cli_context(&cli.command);
     let operation = match &cli.command {
         Commands::Media {
             action: MediaAction::Import { .. },
@@ -564,7 +603,27 @@ fn run_cli(cli: Cli) -> Result<i32> {
     let result = dispatch(&vault_root, cli.command, cli.json);
     if !matches!(result, Ok(0)) {
         let errno = result.as_ref().err().and_then(failure_errno);
-        vh_core::failure::record(&vault_root, "cli", operation, errno);
+        let exit_code = match &result {
+            Ok(code) => Some(*code),
+            Err(_) => Some(2),
+        };
+        let message = match &result {
+            Ok(code) => Some(format!("command returned non-zero status {code}")),
+            Err(err) => Some(format!("{err:#}")),
+        };
+        vh_core::failure::record_with_context(
+            &vault_root,
+            "cli",
+            operation,
+            &vh_core::failure::FailureContext {
+                subcommand,
+                exit_code,
+                errno,
+                project_slug,
+                unit_id: None,
+                message,
+            },
+        );
     }
     result
 }
@@ -612,7 +671,7 @@ fn dispatch(root: &Path, command: Commands, json: bool) -> Result<i32> {
         Commands::Review { action } => handle_review(&vault, action)?,
         Commands::Annotation { action } => handle_annotation(&vault, action)?,
         Commands::Approval { action } => handle_approval(&vault, action)?,
-        Commands::Verify { slug } => handle_verify(&vault, &slug)?,
+        Commands::Verify { slug, input } => handle_verify(&vault, &slug, input.as_deref())?,
         Commands::Scorecard { action } => handle_scorecard(&vault, action)?,
         Commands::Task { action } => handle_task(&vault, action)?,
         Commands::Polish { action } => handle_polish(&vault, action)?,
@@ -650,7 +709,7 @@ fn dispatch(root: &Path, command: Commands, json: bool) -> Result<i32> {
         Commands::StyleTeardown { src, out_dir } => handle_style_teardown(&src, &out_dir)?,
         Commands::Flow { action } => handle_flow(&vault, action)?,
         Commands::Director { action } => handle_director(&vault, action)?,
-        Commands::Produce { action } => handle_produce(&vault, action)?,
+        Commands::Produce { action } => return handle_produce(&vault, action),
         Commands::Timeline { action } => handle_timeline(&vault, action)?,
         Commands::Qc { action } => handle_qc(&vault, action)?,
         Commands::Transcript { action } => handle_transcript(&vault, action)?,
@@ -714,6 +773,32 @@ mod tests {
         let entry: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(entry["operation"], "import");
         assert_eq!(entry["source"], "cli");
+        assert_eq!(entry["exit_code"], 2);
+        assert_eq!(entry["clipnic_version"], env!("CARGO_PKG_VERSION"));
+        assert!(entry["message"].as_str().is_some_and(|m| !m.is_empty()));
+    }
+
+    #[test]
+    fn regression_p4_cli_failure_records_actionable_context() {
+        let root = tempfile::tempdir().unwrap();
+        let cli = Cli::parse_from([
+            "clipnic",
+            "--vault",
+            root.path().to_str().unwrap(),
+            "qc",
+            "visual",
+            "--slug",
+            "empty-proj",
+        ]);
+        assert_eq!(run_cli(cli).unwrap(), 1);
+        let raw = std::fs::read_to_string(root.path().join("_system/logs/failures.jsonl")).unwrap();
+        let entry: serde_json::Value = serde_json::from_str(raw.trim()).unwrap();
+        assert_eq!(entry["operation"], "qc");
+        assert_eq!(entry["subcommand"], "visual");
+        assert_eq!(entry["project_slug"], "empty-proj");
+        assert_eq!(entry["exit_code"], 1);
+        assert_eq!(entry["clipnic_version"], env!("CARGO_PKG_VERSION"));
+        assert!(entry["message"].as_str().is_some_and(|m| !m.is_empty()));
     }
 
     #[test]

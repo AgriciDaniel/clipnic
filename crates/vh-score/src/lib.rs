@@ -25,6 +25,9 @@ pub enum ScoreError {
 
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("invalid verify input: {0}")]
+    InvalidInput(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,6 +213,10 @@ pub enum ActiveMediaSource {
     TimelineMaster,
     /// Newest `.mp4` or `.mov` found by `mtime` in `deliverables/` or `ready ones/`.
     DeliverablesScan,
+    /// Pre-promotion candidate cut referenced by `work/production.json` or `work/out/<slug>.mp4`.
+    ProductionCandidate,
+    /// Explicit local media file passed via `--input`.
+    ExplicitInput,
 }
 
 impl ActiveMediaSource {
@@ -219,6 +226,8 @@ impl ActiveMediaSource {
             Self::LedgerArtifact => "ledger-artifact",
             Self::TimelineMaster => "timeline-master",
             Self::DeliverablesScan => "deliverables-scan",
+            Self::ProductionCandidate => "production-candidate",
+            Self::ExplicitInput => "explicit-input",
         }
     }
 }
@@ -513,9 +522,142 @@ fn build_unregistered_resolved(
     }
 }
 
+fn resolve_production_candidate(proj_dir: &Path, slug: Option<&str>) -> Option<ConfinedPath> {
+    if let Some(prod_confined) = confine_regular_file(proj_dir, Path::new("work/production.json"))
+        && let Some(raw) = read_bounded_utf8(prod_confined.as_path(), MAX_PROJECT_DOC_BYTES)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(out_rel) = val.get("output").and_then(serde_json::Value::as_str)
+    {
+        let cand_path = Path::new(out_rel.trim());
+        if is_supported_deliverable_ext(cand_path)
+            && let Some(confined) = confine_regular_file(proj_dir, cand_path)
+        {
+            return Some(confined);
+        }
+    }
+    if let Some(s) = slug {
+        let fallback = format!("work/out/{s}.mp4");
+        if let Some(confined) = confine_regular_file(proj_dir, Path::new(&fallback)) {
+            return Some(confined);
+        }
+    }
+    None
+}
+
+fn score_storyboard_plan(proj_dir: &Path) -> Option<(u8, String)> {
+    let sb_confined = confine_regular_file(proj_dir, Path::new("work/storyboard.json"))?;
+    let raw = read_bounded_utf8(sb_confined.as_path(), MAX_PROJECT_DOC_BYTES)?;
+    let sb: vh_core::HybridStoryboard = serde_json::from_str(&raw).ok()?;
+    if sb.shots.is_empty() {
+        return None;
+    }
+
+    let prod_good_shots: std::collections::HashSet<String> = confine_regular_file(
+        proj_dir,
+        Path::new("work/production.json"),
+    )
+    .and_then(|c| read_bounded_utf8(c.as_path(), MAX_PROJECT_DOC_BYTES))
+    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    .and_then(|v| v.get("units").and_then(serde_json::Value::as_array).cloned())
+    .map(|units| {
+        units
+            .into_iter()
+            .filter_map(|u| {
+                let id = u.get("id").and_then(serde_json::Value::as_str)?;
+                let st = u.get("state").and_then(serde_json::Value::as_str)?;
+                matches!(st, "ok" | "cached").then(|| id.to_owned())
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+
+    let total = sb.shots.len();
+    let directed = sb
+        .shots
+        .iter()
+        .filter(|s| {
+            s.direction
+                .as_deref()
+                .is_some_and(|d| !d.trim().is_empty())
+                && !s.design_brain_justification.trim().is_empty()
+        })
+        .count();
+    let produced = sb
+        .shots
+        .iter()
+        .filter(|s| {
+            prod_good_shots.contains(&s.shot_id)
+                || s.rendered_clip_path
+                    .as_deref()
+                    .is_some_and(|rel| confine_regular_file(proj_dir, Path::new(rel)).is_some())
+                || confine_regular_file(
+                    proj_dir,
+                    Path::new(&format!("work/shots/{}/clip.mp4", s.shot_id)),
+                )
+                .is_some()
+        })
+        .count();
+
+    let prod_ratio = (produced as f64) / (total as f64);
+    let dir_pts: u8 = if directed == total {
+        5
+    } else if directed > 0 {
+        3
+    } else {
+        1
+    };
+    let pts = ((prod_ratio * 10.0).round() as u8 + dir_pts).min(15);
+    Some((
+        pts,
+        format!(
+            "storyboard: {produced}/{total} shots produced; {directed}/{total} directed with Design Brain justification (work/storyboard.json)"
+        ),
+    ))
+}
+
+fn build_explicit_input_resolved(
+    input: &Path,
+    stale_ledger_entries: Vec<String>,
+) -> Result<ResolvedActiveDeliverable, ScoreError> {
+    reject_url_or_symlink(input)
+        .map_err(|e| ScoreError::InvalidInput(format!("rejected input path: {e}")))?;
+    if !has_no_symlink_ancestors_and_self(input) || !is_regular_non_symlink_file(input) {
+        return Err(ScoreError::InvalidInput(
+            "input path is missing, not a regular file, or traverses a symlink".to_owned(),
+        ));
+    }
+    let abs_path = std::fs::canonicalize(input)
+        .map_err(|e| ScoreError::InvalidInput(format!("could not resolve input path: {e}")))?;
+    if !is_regular_non_symlink_file(&abs_path) {
+        return Err(ScoreError::InvalidInput(
+            "resolved input path is not a regular non-symlink file".to_owned(),
+        ));
+    }
+    if !probe_has_video_stream(&abs_path) || !verify_bounded_decode(&abs_path) {
+        return Err(ScoreError::InvalidInput(
+            "input file has no decodable video stream".to_owned(),
+        ));
+    }
+    let rel_label = abs_path
+        .file_name()
+        .map_or_else(|| "input.mp4".to_owned(), |n| n.to_string_lossy().into_owned());
+    let sha256 = sha256_file(&abs_path).ok();
+    let decoded_ok = sha256.is_some();
+    Ok(ResolvedActiveDeliverable {
+        abs_path,
+        rel_label,
+        source: ActiveMediaSource::ExplicitInput,
+        sha256,
+        decoded_ok,
+        ledger_sha_match: None,
+        stale_ledger_entries,
+    })
+}
+
 fn resolve_active_deliverable_inner(
     proj_dir: &Path,
     artifacts: &[vh_ledger::ArtifactRecord],
+    slug: Option<&str>,
 ) -> (Option<ResolvedActiveDeliverable>, Vec<String>) {
     if !is_safe_dir(proj_dir) {
         return (None, Vec::new());
@@ -568,14 +710,24 @@ fn resolve_active_deliverable_inner(
         return (Some(resolved), stale_ledger_entries);
     }
 
+    if let Some(confined) = resolve_production_candidate(proj_dir, slug) {
+        let resolved = build_unregistered_resolved(
+            &confined,
+            ActiveMediaSource::ProductionCandidate,
+            stale_ledger_entries.clone(),
+        );
+        return (Some(resolved), stale_ledger_entries);
+    }
+
     (None, stale_ledger_entries)
 }
 
-/// Resolves the active on-disk deliverable for a project using deterministic 3-tier priority:
+/// Resolves the active on-disk deliverable for a project using deterministic 4-tier priority:
 /// 1. Newest existing ledger row in `artifacts` (`ActiveMediaSource::LedgerArtifact`).
 /// 2. Rendered master path referenced by `work/timeline.json` (`ActiveMediaSource::TimelineMaster`).
 /// 3. Newest `.mp4` or `.mov` in `deliverables/` or `ready ones/` by `mtime`
 ///    (`ActiveMediaSource::DeliverablesScan`).
+/// 4. Pre-promotion candidate cut from `work/production.json` (`ActiveMediaSource::ProductionCandidate`).
 ///
 /// Always refuses symlinks and path traversal via `ConfinedPath` and `symlink_metadata`, and
 /// collects any missing or invalid ledger rows as non-fatal `stale_ledger_entries`.
@@ -583,7 +735,7 @@ pub fn resolve_active_deliverable(
     proj_dir: &Path,
     artifacts: &[vh_ledger::ArtifactRecord],
 ) -> Option<ResolvedActiveDeliverable> {
-    resolve_active_deliverable_inner(proj_dir, artifacts).0
+    resolve_active_deliverable_inner(proj_dir, artifacts, None).0
 }
 
 /// Measures integrated loudness (`LUFS`) via `ffmpeg -af ebur128` on a local media file
@@ -622,8 +774,21 @@ pub fn measure_integrated_lufs(media_path: &Path) -> Option<f64> {
 }
 
 /// Runs the deterministic 6-dimension Scout Verifier rubric against a project and its active
-/// on-disk deliverable, producing a weighted `0..=100` `Scorecard` with exact measured evidence.
+/// on-disk deliverable (or pre-promotion production candidate), producing a weighted `0..=100`
+/// `Scorecard` with exact measured evidence.
 pub fn evaluate_project(vault: &StudioVault, ledger: &Ledger, slug: &ProjectSlug) -> Result<Scorecard, ScoreError> {
+    evaluate_project_with_input(vault, ledger, slug, None)
+}
+
+/// Runs the deterministic 6-dimension Scout Verifier rubric with an optional explicit local
+/// video file (`--input`), falling back to ledger artifacts, timeline masters, deliverables,
+/// and `work/production.json` candidate outputs.
+pub fn evaluate_project_with_input(
+    vault: &StudioVault,
+    ledger: &Ledger,
+    slug: &ProjectSlug,
+    explicit_input: Option<&Path>,
+) -> Result<Scorecard, ScoreError> {
     let project = ledger.get_project(slug)?;
     let artifacts = ledger.list_artifacts(slug)?;
     let scenes = ledger.list_scene_cards(slug)?;
@@ -632,7 +797,18 @@ pub fn evaluate_project(vault: &StudioVault, ledger: &Ledger, slug: &ProjectSlug
     let approvals = ledger.list_approvals(slug)?;
 
     let proj_dir = vault.project_dir(slug);
-    let (resolved, stale_ledger_entries) = resolve_active_deliverable_inner(&proj_dir, &artifacts);
+    let (resolved, stale_ledger_entries) = if let Some(input_path) = explicit_input {
+        let mut stale = Vec::new();
+        for art in &artifacts {
+            if confine_regular_file(&proj_dir, Path::new(&art.rel_path)).is_none() {
+                stale.push(art.rel_path.clone());
+            }
+        }
+        let item = build_explicit_input_resolved(input_path, stale.clone())?;
+        (Some(item), stale)
+    } else {
+        resolve_active_deliverable_inner(&proj_dir, &artifacts, Some(slug.as_str()))
+    };
     let latest_sha = resolved.as_ref().and_then(|r| r.sha256);
 
     // 1. Technical Decode & Integrity (20 pts)
@@ -654,9 +830,10 @@ pub fn evaluate_project(vault: &StudioVault, ledger: &Ledger, slug: &ProjectSlug
         }
         let hash_ok = match active.source {
             ActiveMediaSource::LedgerArtifact => active.ledger_sha_match.unwrap_or(false),
-            ActiveMediaSource::TimelineMaster | ActiveMediaSource::DeliverablesScan => {
-                active.sha256.is_some()
-            }
+            ActiveMediaSource::TimelineMaster
+            | ActiveMediaSource::DeliverablesScan
+            | ActiveMediaSource::ProductionCandidate
+            | ActiveMediaSource::ExplicitInput => active.sha256.is_some(),
         };
         if hash_ok {
             tech_pts += 7;
@@ -666,7 +843,10 @@ pub fn evaluate_project(vault: &StudioVault, ledger: &Ledger, slug: &ProjectSlug
         }
         let hash_label = match active.source {
             ActiveMediaSource::LedgerArtifact => format!("sha256_match={hash_ok}"),
-            ActiveMediaSource::TimelineMaster | ActiveMediaSource::DeliverablesScan => {
+            ActiveMediaSource::TimelineMaster
+            | ActiveMediaSource::DeliverablesScan
+            | ActiveMediaSource::ProductionCandidate
+            | ActiveMediaSource::ExplicitInput => {
                 format!("sha256_computed={hash_ok}")
             }
         };
@@ -797,9 +977,7 @@ pub fn evaluate_project(vault: &StudioVault, ledger: &Ledger, slug: &ProjectSlug
     };
 
     // 4. Story & Plan Coverage (15 pts)
-    let (plan_pts, plan_ev) = if scenes.is_empty() {
-        (5, String::from("No Plan scene cards defined yet"))
-    } else {
+    let (plan_pts, plan_ev) = if !scenes.is_empty() {
         let ready_or_ok = scenes
             .iter()
             .filter(|s| matches!(s.status, SceneStatus::ReadyToWatch | SceneStatus::Approved))
@@ -818,6 +996,10 @@ pub fn evaluate_project(vault: &StudioVault, ledger: &Ledger, slug: &ProjectSlug
                 scenes.len()
             ),
         )
+    } else if let Some(sb_score) = score_storyboard_plan(&proj_dir) {
+        sb_score
+    } else {
+        (5, String::from("No Plan scene cards defined yet"))
     };
 
     // 5. Review Notes & Dissent (15 pts)
@@ -1864,6 +2046,123 @@ mod tests {
             vis_dim.evidence
         );
         assert_eq!(vis_dim.points, 15);
+    }
+
+    #[test]
+    fn regression_p5_verify_scores_storyboard_and_production_candidate_without_promotion() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = StudioVault::new(tmp.path());
+        let mut ledger = Ledger::open(&vault.ledger_path()).expect("ledger");
+        let slug = ProjectSlug::parse("p5-verify-demo").expect("slug");
+        let proj = ledger
+            .create_project(
+                &slug,
+                "P5 Verify Demo",
+                ProjectKind::Hybrid,
+                "Projects/Active/p5-verify-demo",
+                &ClientRequestId::generate(),
+            )
+            .expect("create");
+        let dir = vault.scaffold_project_dirs(&slug).expect("dirs");
+        vault.project_obsidian_view(&proj, &[], &[]).expect("obsidian");
+
+        let out_dir = dir.join("work/out");
+        std::fs::create_dir_all(&out_dir).expect("mkdir work/out");
+        let cand_mp4 = out_dir.join("p5-master.mp4");
+        let st = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=duration=2:size=1920x1080:rate=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2,volume=-11dB",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&cand_mp4)
+            .status()
+            .expect("ffmpeg");
+        assert!(st.success(), "ffmpeg candidate fixture failed");
+
+        let mut sb = vh_core::HybridStoryboard::starter_hybrid_template("P5 Verify Demo");
+        for shot in &mut sb.shots {
+            shot.direction = Some("Crisp moving shot".to_owned());
+        }
+        std::fs::write(
+            dir.join("work/storyboard.json"),
+            serde_json::to_vec_pretty(&sb).expect("sb json"),
+        )
+        .expect("write storyboard");
+        let units: Vec<serde_json::Value> = sb
+            .shots
+            .iter()
+            .map(|s| serde_json::json!({ "id": s.shot_id, "state": "ok" }))
+            .collect();
+        std::fs::write(
+            dir.join("work/production.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "output": "work/out/p5-master.mp4",
+                "units": units
+            }))
+            .expect("prod json"),
+        )
+        .expect("write production.json");
+
+        // Zero legacy plan scenes and zero promoted artifacts: must still evaluate the candidate + storyboard.
+        let card = evaluate_project(&vault, &ledger, &slug).expect("scorecard");
+        let tech = card.dimensions.iter().find(|d| d.id == "technical").expect("tech");
+        let vis = card.dimensions.iter().find(|d| d.id == "visual").expect("vis");
+        let plan = card.dimensions.iter().find(|d| d.id == "plan").expect("plan");
+        assert!(tech.points >= 17, "expected tech >= 17, got {} ({})", tech.points, tech.evidence);
+        assert!(tech.evidence.contains("source=production-candidate"), "{}", tech.evidence);
+        assert!(vis.points >= 8, "expected vis >= 8, got {} ({})", vis.points, vis.evidence);
+        assert!(plan.points >= 14, "expected plan >= 14 from storyboard, got {} ({})", plan.points, plan.evidence);
+        assert!(plan.evidence.contains("storyboard:"), "{}", plan.evidence);
+        assert!(card.total_score >= 60, "expected total_score >= 60, got {}", card.total_score);
+
+        // Explicit --input override works identically with source=explicit-input.
+        let explicit = evaluate_project_with_input(&vault, &ledger, &slug, Some(&cand_mp4))
+            .expect("explicit scorecard");
+        let exp_tech = explicit
+            .dimensions
+            .iter()
+            .find(|d| d.id == "technical")
+            .expect("tech");
+        assert!(exp_tech.evidence.contains("source=explicit-input"), "{}", exp_tech.evidence);
+
+        // M6 + L8: refused explicit --input (missing, symlink, or non-video text file) must error cleanly.
+        let text_file = tmp.path().join("not-a-video.txt");
+        std::fs::write(&text_file, "root:x:0:0:root:/root:/bin/bash\n").expect("write text");
+        assert!(
+            evaluate_project_with_input(&vault, &ledger, &slug, Some(&text_file)).is_err(),
+            "non-video explicit --input must fail instead of recording a scorecard"
+        );
+        assert!(
+            evaluate_project_with_input(&vault, &ledger, &slug, Some(&tmp.path().join("nope.mp4")))
+                .is_err(),
+            "missing explicit --input must fail instead of returning ok"
+        );
+        #[cfg(unix)]
+        {
+            let link = tmp.path().join("leaf-link.mp4");
+            std::os::unix::fs::symlink(&cand_mp4, &link).expect("symlink");
+            assert!(
+                evaluate_project_with_input(&vault, &ledger, &slug, Some(&link)).is_err(),
+                "symlink explicit --input must fail instead of returning ok"
+            );
+        }
     }
 }
 

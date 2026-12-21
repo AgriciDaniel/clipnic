@@ -60,6 +60,10 @@ pub struct RunArgs {
 }
 
 impl RunArgs {
+    pub(crate) fn slug_str(&self) -> &str {
+        &self.slug
+    }
+
     /// The same flags as command-line arguments for a detached `clipnic produce run`.
     #[cfg(unix)]
     fn to_cli_args(&self) -> Vec<std::ffi::OsString> {
@@ -156,7 +160,7 @@ fn print_progress(p: &Production, last: &mut Vec<String>) {
         if unit.attempt > 1 {
             let _ = write!(line, " (attempt {})", unit.attempt);
         }
-        if matches!(state, "ok" | "failed" | "env_broken") && unit.elapsed_ms > 0 {
+        if matches!(state, "ok" | "blocked" | "failed" | "env_broken") && unit.elapsed_ms > 0 {
             let _ = write!(line, " after {:.1} s", unit.elapsed_ms as f64 / 1000.0);
         }
         if let Some(err) = unit.error.as_deref().filter(|_| state != "ok") {
@@ -167,9 +171,12 @@ fn print_progress(p: &Production, last: &mut Vec<String>) {
     *last = now;
 }
 
+/// Distinct non-zero CLI exit code when final check finishes in `blocked` state.
+pub const PRODUCE_BLOCKED_EXIT_CODE: i32 = 3;
+
 fn summary_json(p: &Production) -> serde_json::Value {
     let (input_tokens, output_tokens) = p.total_tokens();
-    let ok = p.state == ProductionState::Done && p.verdict.as_deref() != Some("revise");
+    let ok = p.state == ProductionState::Done && matches!(p.verdict.as_deref(), Some("ship") | None);
     json!({
         "ok": ok,
         "slug": p.slug,
@@ -185,9 +192,19 @@ fn summary_json(p: &Production) -> serde_json::Value {
     })
 }
 
-pub fn handle_produce(vault: &StudioVault, action: ProduceAction) -> Result<()> {
+fn produce_exit_code(p: &Production) -> i32 {
+    if p.state == ProductionState::Done && p.verdict.as_deref() == Some("blocked") {
+        return PRODUCE_BLOCKED_EXIT_CODE;
+    }
+    i32::from(!(p.state == ProductionState::Done && matches!(p.verdict.as_deref(), Some("ship") | None)))
+}
+
+pub fn handle_produce(vault: &StudioVault, action: ProduceAction) -> Result<i32> {
     match action {
-        ProduceAction::Start(args) => start_detached(vault, &args),
+        ProduceAction::Start(args) => {
+            start_detached(vault, &args)?;
+            Ok(i32::from(crate::emitted_not_ok()))
+        }
         ProduceAction::Run(RunArgs {
             slug,
             jobs,
@@ -256,22 +273,35 @@ pub fn handle_produce(vault: &StudioVault, action: ProduceAction) -> Result<()> 
             }
             let fin = handle.wait();
             print_progress(&fin, &mut last_lines);
-            emit_json(&summary_json(&fin))
+            emit_json(&summary_json(&fin))?;
+            Ok(produce_exit_code(&fin))
         }
         ProduceAction::Status { slug } => {
             let parsed = ProjectSlug::parse(&slug)?;
             let project_dir = require_regular_project_dir(vault, &parsed)?;
-            match read_production(&project_dir)? {
-                Some(p) => emit_json(&json!({
-                    "ok": true,
+            if let Some(p) = read_production(&project_dir)? {
+                let ok = p.state.is_live()
+                    || (p.state == ProductionState::Done
+                        && matches!(p.verdict.as_deref(), Some("ship") | None));
+                let code = if p.state.is_live() {
+                    0
+                } else {
+                    produce_exit_code(&p)
+                };
+                emit_json(&json!({
+                    "ok": ok,
                     "alive": p.state.is_live(),
                     "state": p.state,
+                    "verdict": p.verdict,
                     "production": p,
-                })),
-                None => emit_json(&json!({
+                }))?;
+                Ok(code)
+            } else {
+                emit_json(&json!({
                     "ok": false,
                     "error": "no production has run for this project",
-                })),
+                }))?;
+                Ok(1)
             }
         }
         ProduceAction::Cancel { slug } => {
@@ -282,7 +312,8 @@ pub fn handle_produce(vault: &StudioVault, action: ProduceAction) -> Result<()> 
                 "ok": live,
                 "cancel_requested": live,
                 "message": if live { "cancel requested; runs stop within a second" } else { "no live production for this project" },
-            }))
+            }))?;
+            Ok(i32::from(!live))
         }
     }
 }
@@ -409,4 +440,55 @@ fn log_tail(path: &std::path::Path) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(12)..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_done_production(verdict: Option<&str>) -> Production {
+        Production {
+            schema_version: 1,
+            production_id: "p2-test".to_owned(),
+            slug: "demo".to_owned(),
+            state: ProductionState::Done,
+            pid: 1,
+            pid_start_ticks: None,
+            started_at: String::new(),
+            finished_at: Some(String::new()),
+            elapsed_ms: 1_000,
+            engine: "agy".to_owned(),
+            model: None,
+            jobs: 4,
+            round: 1,
+            output: Some("work/out/demo.mp4".to_owned()),
+            output_sha256: None,
+            verdict: verdict.map(str::to_owned),
+            check_summary: Some("checker blocked".to_owned()),
+            anti_slideshow: None,
+            error: None,
+            notes: Vec::new(),
+            phases: Vec::new(),
+            units: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn regression_p2_blocked_verdict_is_not_ok_and_exits_distinctly() {
+        let blocked = sample_done_production(Some("blocked"));
+        assert_eq!(summary_json(&blocked)["ok"], false);
+        assert_eq!(produce_exit_code(&blocked), PRODUCE_BLOCKED_EXIT_CODE);
+
+        let revise = sample_done_production(Some("revise"));
+        assert_eq!(summary_json(&revise)["ok"], false);
+        assert_eq!(produce_exit_code(&revise), 1);
+
+        let ship = sample_done_production(Some("ship"));
+        assert_eq!(summary_json(&ship)["ok"], true);
+        assert_eq!(produce_exit_code(&ship), 0);
+
+        let no_check = sample_done_production(None);
+        assert_eq!(summary_json(&no_check)["ok"], true);
+        assert_eq!(produce_exit_code(&no_check), 0);
+    }
 }

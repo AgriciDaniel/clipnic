@@ -13,6 +13,7 @@ pub enum UnitState {
     Running,
     Checking,
     Ok,
+    Blocked,
     Failed,
     EnvBroken,
     Cached,
@@ -146,8 +147,19 @@ pub struct PhaseRecord {
     pub elapsed_ms: u64,
 }
 
+/// Deterministic anti-slideshow gate summary recorded on assembled cuts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AntiSlideshowSummary {
+    pub pass: bool,
+    pub longest_frozen_ms: u64,
+    pub static_frame_ratio: f64,
+    pub frozen_segment_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failure_reasons: Vec<String>,
+}
+
 /// Contents of `work/production.json`, the one source of truth for the app and the CLI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Production {
     pub schema_version: u32,
     pub production_id: String,
@@ -168,6 +180,8 @@ pub struct Production {
     pub output_sha256: Option<String>,
     pub verdict: Option<String>,
     pub check_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anti_slideshow: Option<AntiSlideshowSummary>,
     pub error: Option<String>,
     /// Plain notes for the person (missing station cards, skipped steps).
     pub notes: Vec<String>,

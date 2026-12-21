@@ -2167,6 +2167,7 @@ mod tests {
             output_sha256: None,
             verdict: None,
             check_summary: None,
+            anti_slideshow: None,
             error: None,
             notes: Vec::new(),
             phases: Vec::new(),

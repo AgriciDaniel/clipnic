@@ -350,6 +350,40 @@ pub enum TimelineAction {
     },
 }
 
+impl TimelineAction {
+    pub(crate) fn failure_context(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Self::Show { slug } => ("show", Some(slug.as_str())),
+            Self::AddClip { slug, .. } => ("add-clip", Some(slug.as_str())),
+            Self::Split { slug, .. } => ("split", Some(slug.as_str())),
+            Self::Trim { slug, .. } => ("trim", Some(slug.as_str())),
+            Self::Reorder { slug, .. } => ("reorder", Some(slug.as_str())),
+            Self::Delete { slug, .. } => ("delete", Some(slug.as_str())),
+            Self::Transition { slug, .. } => ("transition", Some(slug.as_str())),
+            Self::Color { slug, .. } => ("color", Some(slug.as_str())),
+            Self::Transform { slug, .. } => ("transform", Some(slug.as_str())),
+            Self::Audio { slug, .. } => ("audio", Some(slug.as_str())),
+            Self::AddOverlay { slug, .. } => ("add-overlay", Some(slug.as_str())),
+            Self::RemoveOverlay { slug, .. } => ("remove-overlay", Some(slug.as_str())),
+            Self::AddAudioBed { slug, .. } => ("add-audio-bed", Some(slug.as_str())),
+            Self::Caption { slug, .. } => ("caption", Some(slug.as_str())),
+            Self::Slip { slug, .. } => ("slip", Some(slug.as_str())),
+            Self::TrackLock { slug, .. } => ("track-lock", Some(slug.as_str())),
+            Self::TrackState { slug, .. } => ("track-state", Some(slug.as_str())),
+            Self::Marker { slug, .. } => ("marker", Some(slug.as_str())),
+            Self::Motion { slug, .. } => ("motion", Some(slug.as_str())),
+            Self::Keyframes { slug, .. } => ("keyframes", Some(slug.as_str())),
+            Self::Canvas { slug, .. } => ("canvas", Some(slug.as_str())),
+            Self::SyncLink { slug, .. } => ("sync-link", Some(slug.as_str())),
+            Self::Suggest { .. } => ("suggest", None),
+            Self::ApplyCuts { slug, .. } => ("apply-cuts", Some(slug.as_str())),
+            Self::Undo { slug } => ("undo", Some(slug.as_str())),
+            Self::Redo { slug } => ("redo", Some(slug.as_str())),
+            Self::Render { slug, .. } => ("render", Some(slug.as_str())),
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum TimelineSuggestAction {
     /// Stage a suggestion batch JSON file under `work/suggestions/`.

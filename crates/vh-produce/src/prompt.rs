@@ -355,6 +355,7 @@ pub struct CheckFacts {
     pub integrated_lufs: Option<f64>,
     pub true_peak_dbtp: Option<f64>,
     pub has_sound_master: bool,
+    pub anti_slideshow: Option<crate::model::AntiSlideshowSummary>,
 }
 
 /// Prompt for the read-only final check run.
@@ -460,6 +461,26 @@ pub fn check_prompt_with_timeout(
         "- Sound master: {}",
         if facts.has_sound_master { "yes" } else { "no" }
     );
+    if let Some(gate) = &facts.anti_slideshow {
+        if gate.pass {
+            let _ = writeln!(
+                out,
+                "- Anti-slideshow: pass (longest freeze {} ms, static ratio {:.3}, segments {})",
+                gate.longest_frozen_ms, gate.static_frame_ratio, gate.frozen_segment_count
+            );
+        } else {
+            let reasons = if gate.failure_reasons.is_empty() {
+                "threshold exceeded".to_owned()
+            } else {
+                gate.failure_reasons.join("; ")
+            };
+            let _ = writeln!(
+                out,
+                "- Anti-slideshow: WARN (longest freeze {} ms, static ratio {:.3}, segments {}; {reasons})",
+                gate.longest_frozen_ms, gate.static_frame_ratio, gate.frozen_segment_count
+            );
+        }
+    }
     if extract_fixed_list(style).is_none() {
         let _ = writeln!(
             out,
@@ -616,6 +637,7 @@ mod tests {
             integrated_lufs: Some(-14.0),
             true_peak_dbtp: Some(-1.6),
             has_sound_master: true,
+            anti_slideshow: None,
         };
         let cp = check_prompt(&sb, style, None, &card, &facts);
         assert!(cp.contains("# Must not change (word for word from work/STYLE.md)"));
@@ -644,5 +666,19 @@ mod tests {
         let cp_no_list = check_prompt(&sb, "Palette: ink and paper.\n", None, &card, &facts);
         assert!(cp_no_list.contains("Fixed list: none in work/STYLE.md"));
         assert!(!cp_no_list.contains('\u{2014}') && !cp_no_list.contains('\u{2013}'));
+
+        let mut facts_warn = facts;
+        facts_warn.anti_slideshow = Some(crate::model::AntiSlideshowSummary {
+            pass: false,
+            longest_frozen_ms: 9267,
+            static_frame_ratio: 0.529,
+            frozen_segment_count: 15,
+            failure_reasons: vec!["longest frozen hold 9267 ms exceeds limit 3500 ms".to_owned()],
+        });
+        let cp_warn = check_prompt(&sb, style, None, &card, &facts_warn);
+        assert!(
+            cp_warn.contains("- Anti-slideshow: WARN (longest freeze 9267 ms, static ratio 0.529"),
+            "{cp_warn}"
+        );
     }
 }

@@ -725,6 +725,7 @@ mod tests {
             session_id: None,
             allowed_tools: vec![],
             mcp_server_cmd: None,
+            isolate_mcp: false,
             studio_env: std::collections::BTreeMap::new(),
             prepend_path: None,
         };
