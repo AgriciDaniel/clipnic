@@ -3801,6 +3801,9 @@ pub(crate) fn engine_scaffold_label(engine: VideoEngineKind, slug: &ProjectSlug)
         VideoEngineKind::Remotion21st => {
             format!("Scaffold Remotion v4 + 21st.dev sandbox for `{slug}`")
         }
+        VideoEngineKind::Sculta => {
+            format!("Initialize Sculta 3D CAD workspace for `{slug}` (work/3d)")
+        }
         VideoEngineKind::Hybrid => {
             format!("Scaffold Hybrid overlay sandbox for `{slug}`")
         }
@@ -4232,6 +4235,37 @@ pub(crate) fn scaffold_engine_workspace(
             let msg = format!("Remotion v4 + 21st.dev sandbox ready at {rel_display}");
             Ok((dir, msg))
         }
+        VideoEngineKind::Sculta => {
+            let comp_id = validate_composition_id(&req.composition_id)?;
+            let rel_parent = Path::new("work").join("3d");
+            let _work = ensure_confined_subdir_no_symlink(&req.project_root, Path::new("work"))?;
+            let _parent = ensure_confined_subdir_no_symlink(&req.project_root, &rel_parent)?;
+            let rel_dir = rel_parent.join(comp_id);
+            let confined_dir = ensure_confined_subdir_no_symlink(&req.project_root, &rel_dir)?;
+            let manifest = serde_json::json!({
+                "engine": "sculta",
+                "asset_slug": comp_id,
+                "title": req.title,
+                "subtitle": req.subtitle,
+                "width": req.width,
+                "height": req.height,
+                "fps": req.fps,
+                "duration_secs": req.duration_secs,
+                "strict_manifold": true,
+                "blend_bridge_disabled": true
+            });
+            write_confined_json_no_symlink(
+                &req.project_root,
+                &rel_dir.join("brief.json"),
+                &manifest,
+            )?;
+            let dir_buf = confined_dir.as_path().to_path_buf();
+            let rel_display = project_relative_display(&req.project_root, &dir_buf);
+            let msg = format!(
+                "Sculta 3D CAD workspace ready at {rel_display} (strict manifold GLB + zero-GPU render-video)"
+            );
+            Ok((dir_buf, msg))
+        }
         VideoEngineKind::Hybrid => {
             let dir = Remotion21stAdapter.scaffold_project(req)?;
             let rel_display = project_relative_display(&req.project_root, &dir);
@@ -4518,6 +4552,7 @@ mod tests {
             engine_scaffold_label(VideoEngineKind::HuashuArtMotion, &slug).contains("53 styles")
         );
         assert!(engine_scaffold_label(VideoEngineKind::HuashuDesign, &slug).contains("PPTX"));
+        assert!(engine_scaffold_label(VideoEngineKind::Sculta, &slug).contains("work/3d"));
         assert!(engine_scaffold_label(VideoEngineKind::TalkingHead, &slug).contains("polish"));
 
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -4558,6 +4593,13 @@ mod tests {
         assert!(th_msg.contains("Talking-Head"));
         assert!(!th_msg.contains("/var/home/"));
 
+        let (sc_dir, sc_msg) =
+            scaffold_engine_workspace(VideoEngineKind::Sculta, &base_req)
+                .expect("scaffold sculta");
+        assert!(sc_dir.join("brief.json").is_file());
+        assert!(sc_msg.contains("work/3d/comp01"));
+        assert!(!sc_msg.contains("/var/home/"));
+
         // Reject path traversal in composition_id for ALL composition-based engines.
         let mut bad_req = base_req.clone();
         bad_req.composition_id = "../escape".to_owned();
@@ -4567,6 +4609,7 @@ mod tests {
             VideoEngineKind::HuashuDesign,
             VideoEngineKind::FFrames,
             VideoEngineKind::Remotion21st,
+            VideoEngineKind::Sculta,
             VideoEngineKind::Hybrid,
         ] {
             assert!(
@@ -4593,6 +4636,16 @@ mod tests {
             let mut sym_req = base_req;
             sym_req.composition_id = "symcomp".to_owned();
             assert!(scaffold_engine_workspace(VideoEngineKind::HuashuDesign, &sym_req).is_err());
+            assert_eq!(
+                std::fs::read_to_string(&outside_secret).expect("read outside"),
+                "KEEP"
+            );
+
+            let pre_sculta_dir = tmp.path().join("work").join("3d").join("symcomp");
+            std::fs::create_dir_all(&pre_sculta_dir).expect("mkdir pre sculta");
+            std::os::unix::fs::symlink(&outside_secret, pre_sculta_dir.join("brief.json"))
+                .expect("symlink sculta brief");
+            assert!(scaffold_engine_workspace(VideoEngineKind::Sculta, &sym_req).is_err());
             assert_eq!(
                 std::fs::read_to_string(&outside_secret).expect("read outside"),
                 "KEEP"

@@ -1811,5 +1811,5 @@ fn held_unset_home_does_not_crash_doctor() {
         &sample_flow(),
         &HuashuSuiteDoctorSnapshot::default(),
     );
-    assert_eq!(snap.pillars.len(), 15);
+    assert_eq!(snap.pillars.len(), 16);
 }

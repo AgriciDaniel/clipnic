@@ -285,6 +285,7 @@ pub fn station_names_for_shot(shot: &StoryboardShot) -> Vec<String> {
         VideoEngineKind::Remotion21st => "remotion",
         VideoEngineKind::HuashuArtMotion => "huashu-art",
         VideoEngineKind::TalkingHead => "footage",
+        VideoEngineKind::Sculta => "sculta",
         VideoEngineKind::Hybrid if shot.carrier.is_real_ui_or_footage() => "footage",
         other => other.as_str(),
     };
@@ -2542,6 +2543,8 @@ mod tests {
         assert_eq!(station_names_for_shot(&shot), vec!["remotion", "remotion-21st"]);
         shot.engine = VideoEngineKind::HuashuMotion;
         assert_eq!(station_names_for_shot(&shot), vec!["huashu-motion"]);
+        shot.engine = VideoEngineKind::Sculta;
+        assert_eq!(station_names_for_shot(&shot), vec!["sculta"]);
         shot.engine = VideoEngineKind::Hybrid;
         shot.carrier = VisualCarrierKind::MixedMediaCutaway;
         assert_eq!(station_names_for_shot(&shot), vec!["hybrid"]);

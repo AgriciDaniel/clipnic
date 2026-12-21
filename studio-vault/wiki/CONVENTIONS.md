@@ -2,7 +2,7 @@
 type: "meta"
 title: "Studio Brain Conventions"
 created: "2026-12-14"
-updated: "2026-12-14"
+updated: "2026-12-20"
 status: "active"
 tags: ["meta", "conventions"]
 ---
@@ -13,7 +13,7 @@ tags: ["meta", "conventions"]
 - Confidence tags follow `references/CONFIDENCE_TAGS.md`: `evidence-based`, `practitioner`, `contested`, `folklore`.
 - Preserve `.raw/` strictly as immutable source material; never edit captured source files in place.
 - Never store credentials in the vault, stay read-only on reference sources, and require an explicit rollback note before mutations.
-- Cite primary source IDs (`src-01`..`src-31`) from `references/source-ledger.json`.
+- Cite primary source IDs (`src-01`..`src-32`) from `references/source-ledger.json`.
 
 ## Related Notes
 - [[wiki/index|Master Index]]

@@ -1012,7 +1012,7 @@ mod tests {
             assert_eq!(app.new_conv_agent.as_str(), "orchestrator");
             assert_eq!(app.design_boards.len(), 9);
             assert_eq!(app.aspect_guide, AspectRatioGuide::Off);
-            assert_eq!(app.studio_doctor.pillars.len(), 15);
+            assert_eq!(app.studio_doctor.pillars.len(), 16);
             assert!(app.huashu_doctor.probe_in_flight);
             assert_eq!(app.inspector_tab, crate::state::InspectorTab::Chat);
             assert!(!app.export_modal_open);

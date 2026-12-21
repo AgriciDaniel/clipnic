@@ -1,7 +1,8 @@
-//! Unified 15-pillar local Studio Doctor snapshot (including all 5 Huashu Best One engines)
+//! Unified 16-pillar local Studio Doctor snapshot (including all 5 Huashu Best One engines)
 //! shared across Motion & Engines, Settings, and background startup checks.
 
 use std::path::PathBuf;
+use vh_codefilm::sculta::{ScultaAdapter, ScultaDoctorReport};
 use vh_codefilm::{
     DarwinAdapter, DarwinDoctorReport, EngineDoctorReport, FlowDoctorReport, HuashuAdapter,
     HuashuDesignAdapter, HuashuDesignDoctorReport, HuashuDoctorReport, HuashuMotionAdapter,
@@ -23,6 +24,8 @@ pub struct HuashuSuiteDoctorSnapshot {
     pub design: Option<HuashuDesignDoctorReport>,
     pub nuwa: Option<NuwaDoctorReport>,
     pub darwin: Option<DarwinDoctorReport>,
+    /// Collected alongside the suite, excluded from the five Huashu counts.
+    pub sculta: Option<ScultaDoctorReport>,
     pub probe_in_flight: bool,
 }
 
@@ -65,6 +68,7 @@ impl HuashuSuiteDoctorSnapshot {
 /// Call ONLY from a background worker thread, never on the GPUI UI thread.
 pub fn probe_huashu_suite_doctor() -> HuashuSuiteDoctorSnapshot {
     std::thread::scope(|scope| {
+        let t_sculta = scope.spawn(|| ScultaAdapter::default().doctor());
         let t_motion = scope.spawn(|| HuashuMotionAdapter::default().doctor());
         let t_art = scope.spawn(|| HuashuAdapter::default().doctor());
         let t_design = scope.spawn(|| HuashuDesignAdapter::default().doctor());
@@ -72,6 +76,7 @@ pub fn probe_huashu_suite_doctor() -> HuashuSuiteDoctorSnapshot {
         let t_darwin = scope.spawn(|| DarwinAdapter::default().doctor());
 
         HuashuSuiteDoctorSnapshot {
+            sculta: t_sculta.join().ok(),
             motion: t_motion.join().ok(),
             art_motion: t_art.join().ok(),
             design: t_design.join().ok(),
@@ -162,6 +167,10 @@ const CAPTIONS_LINKS: &[SourceLink] = &[SourceLink {
     label: "Parakeet",
     url: "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2",
 }];
+const SCULTA_LINKS: &[SourceLink] = &[SourceLink {
+    label: "Sculta",
+    url: "https://github.com/wrong-nebula/sculta",
+}];
 const FLOW_LINKS: &[SourceLink] = &[
     SourceLink {
         label: "Flow",
@@ -186,6 +195,23 @@ pub struct PillarCheck {
 pub struct StudioDoctorSnapshot {
     pub pillars: Vec<PillarCheck>,
     pub ready_count: usize,
+}
+
+// Keep raw CLI diagnostics and installation paths out of both views.
+pub(crate) fn sculta_status(report: Option<&ScultaDoctorReport>) -> String {
+    match report {
+        Some(rep) if rep.ready => rep
+            .version
+            .as_deref()
+            .map(|v| v.strip_prefix('v').unwrap_or(v))
+            .filter(|v| {
+                v.split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .map_or_else(|| "Ready".to_owned(), |v| format!("Ready v{v}")),
+        Some(_) => "Optional Install".to_owned(),
+        None => "Checking...".to_owned(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -473,6 +499,17 @@ pub fn collect_studio_doctor(
                 yes_no(brain_mcp)
             ),
         },
+        PillarCheck {
+            name: "Sculta (Pure-Rust 3D Engine)".to_owned(),
+            links: SCULTA_LINKS,
+            ok: huashu.sculta.as_ref().is_some_and(|rep| rep.ready),
+            checking: huashu.probe_in_flight,
+            detail: if huashu.sculta.is_none() && !huashu.probe_in_flight {
+                "Check interrupted. Click Re-check to retry.".to_owned()
+            } else {
+                sculta_status(huashu.sculta.as_ref())
+            },
+        },
     ];
 
     for row in &mut pillars {
@@ -526,10 +563,37 @@ fn bin_in_path(name: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn sample_sculta() -> ScultaDoctorReport {
+    ScultaDoctorReport {
+        ready: true,
+        sculta_bin: None,
+        sculta_mcp_bin: None,
+        version: Some("0.4.7".into()),
+        pinned_version: "v0.4.7".into(),
+        licence_notice: String::new(),
+        install_dir: "/home/test/private".into(),
+        notes: vec!["/home/test/private/sculta".into()],
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use vh_core::VideoEngineKind;
     use vh_media::{GuardConfig, guard_telemetry};
+
+    #[test]
+    fn sculta_status_uses_cached_data_without_exposing_diagnostics() {
+        let mut snapshot = HuashuSuiteDoctorSnapshot::pending();
+        assert_eq!(sculta_status(snapshot.sculta.as_ref()), "Checking...");
+        let report = snapshot.sculta.insert(sample_sculta());
+        assert_eq!(sculta_status(Some(report)), "Ready v0.4.7");
+        report.version = Some("/Users/test/private".into());
+        assert_eq!(sculta_status(Some(report)), "Ready");
+        report.ready = false;
+        assert_eq!(sculta_status(Some(report)), "Optional Install");
+        assert_eq!(snapshot.ready_count(), 0);
+    }
 
     fn sample_media() -> MediaDoctorReport {
         MediaDoctorReport {
@@ -552,6 +616,7 @@ mod tests {
 
     fn sample_ready_huashu() -> HuashuSuiteDoctorSnapshot {
         HuashuSuiteDoctorSnapshot {
+            sculta: Some(sample_sculta()),
             motion: Some(HuashuMotionDoctorReport {
                 ready: true,
                 engine_root: PathBuf::from("engines/huashu-motion"),
@@ -669,6 +734,7 @@ mod tests {
             ),
             ("Brainstein", &[]),
             ("MCP", &[]),
+            ("Sculta", &["https://github.com/wrong-nebula/sculta"]),
         ];
         assert_eq!(snapshot.pillars.len(), expected.len());
         for (row, (name, urls)) in snapshot.pillars.iter().zip(expected) {
@@ -721,7 +787,7 @@ mod tests {
         assert_source_links(&snap_pending);
         assert_eq!(snap_pending.ready_count, 0);
         assert!(snap_pending.pillars.iter().all(|row| row.checking && !row.ok));
-        assert_eq!(snap_pending.pillars.len(), 15);
+        assert_eq!(snap_pending.pillars.len(), 16);
         for p in &snap_pending.pillars[..5] {
             assert!(p.checking, "pillar `{}` must mark checking while pending", p.name);
             assert!(!p.ok);
@@ -747,7 +813,13 @@ mod tests {
         assert!(snap_ready.pillars.iter().all(|row| {
             row.detail.chars().count() <= 85 && !row.detail.contains('`')
         }));
-        assert_eq!(snap_ready.pillars.len(), 15);
+        assert_eq!(snap_ready.pillars.len(), 16);
+        assert!(pending.sculta.is_none());
+        assert!(snap_pending.pillars[15].checking);
+        let sculta = &snap_ready.pillars[15];
+        assert!(sculta.ok && !sculta.checking);
+        assert_eq!(sculta.detail, "Ready v0.4.7");
+        assert_eq!(sculta.links[0].label, "Sculta");
         for p in &snap_ready.pillars[..5] {
             assert!(p.ok, "pillar `{}` should be ready", p.name);
             assert!(!p.checking);

@@ -1312,11 +1312,8 @@ impl StudioVault {
             {
                 scan_local_sfx_dir(&personal_root, &personal_root, 0, "local-sfx", &mut items);
             }
-            let data = vh_core::compat::data_root(&home);
-            if data.ancestors().all(design_craft::is_safe_dir)
-                && let Some(huashu_dir) =
-                    design_craft::safe_join_dirs(&data, &["engines", "huashu-motion"])
-            {
+            let huashu_dir = vh_core::compat::data_subpath(&home, "engines/huashu-motion");
+            if huashu_dir.is_dir() && huashu_dir.ancestors().all(design_craft::is_safe_dir) {
                 items.extend(design_craft::scan_huashu_motion_music_tracks(&huashu_dir));
             }
         }

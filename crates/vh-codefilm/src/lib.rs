@@ -11,6 +11,7 @@ pub mod nuwa_darwin;
 pub mod remotion_21st;
 pub mod router;
 pub mod sandbox;
+pub mod sculta;
 pub mod style_packs;
 
 pub use contact_sheet::{ContactSheetArtifact, generate_contact_sheet};
@@ -64,6 +65,11 @@ pub use router::{EngineRecommendation, EngineRouter, ProductionIntent};
 pub use sandbox::{
     SandboxScanReport, SecurityFinding, sandboxed_command, sanitized_command,
     scan_untrusted_source_tree,
+};
+pub use sculta::{
+    SCULTA_ALLOWED_CAMERA_MOTIONS, ScultaAdapter, ScultaDoctorReport, ScultaEvalOptions,
+    ScultaEvalResult, ScultaInspectResult, ScultaLintResult, ScultaReleaseAsset,
+    ScultaVideoOptions, ScultaVideoResult,
 };
 pub use style_packs::{
     HuashuRailPairing, StyleCaptionTokens, StylePack, StylePaletteTokens, StyleSpringPhysics,

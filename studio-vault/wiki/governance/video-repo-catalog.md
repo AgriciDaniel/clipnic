@@ -2,7 +2,7 @@
 type: "note"
 title: "Unified Video Production Repo Catalog"
 created: "2026-12-14"
-updated: "2026-12-14"
+updated: "2026-12-20"
 status: "active"
 confidence: "evidence-based"
 tags: ["governance", "catalog", "engines", "licensing"]
@@ -10,12 +10,13 @@ tags: ["governance", "catalog", "engines", "licensing"]
 
 # Unified Video Production Repo Catalog
 
-**Answer first:** Clipnic coordinates twenty compatible open-source video, visual design, audio, knowledge, skill-evolution, and UI repositories under strict licence isolation, zero-key local-first defaults, stripped `env_clear()` execution sandboxes, and zero hosted SaaS MCP bloat. Cross-check routing decisions with [[wiki/governance/engine-selection-matrix]], licence terms with [[wiki/governance/licensing-matrix]], and approval gates with [[wiki/governance/approvals-and-privacy]].
+**Answer first:** Clipnic coordinates 21 open-source video, visual design, audio, knowledge, skill-evolution, and UI repositories under strict licence isolation, zero-key local-first defaults, stripped `env_clear()` execution sandboxes, and zero hosted SaaS MCP bloat. Cross-check routing decisions with [[wiki/governance/engine-selection-matrix]], licence terms with [[wiki/governance/licensing-matrix]], and approval gates with [[wiki/governance/approvals-and-privacy]].
 
 ## Master Repository Matrix
 
 | Repository | License | Integration Mode | Zero-Key Local Support | Approved Paid Providers Policy | When to Use | Guardrails |
 |---|---|---|---|---|---|---|
+| **Sculta** (`wrong-nebula/sculta`, `src-32`) | GPL-3.0-or-later (`v0.4.7`, pinned `72f85d57e766fcaab7cf7d23e638c77cd653566a`) | External out-of-process CLI/MCP subprocess only (`~/.local/share/clipnic/engines/sculta/bin/`, zero Rust crate linking, `.blend` bridge disabled) | Yes (100% local zero-GPU CPU 4-view quad preview, `--camera` animated 3D MP4 via `render-video`, strict manifold checks, and GLB/STEP/3MF/STL/OBJ/SVG export) | None required | Watertight parametric 3D CAD models, mechanical hardware assemblies, spur gears, enclosures, dimensioned blueprints, native zero-GPU animated 3D turntable videos, and PBR GLB assets for huashu-motion `OM3.gltf` studio films | Verify SHA-256 on install; zero `sculta-*` Cargo deps or copied GPL code; enforce `--no-fs` by default (`--allow-import-dir` confined to project root), `--strict` exit-3 manifold gate, and hard-banned `.blend` bridge |
 | **FFrames** (`dmtrKovalenko/fframes`, `src-04`) | MIT | Native Rust workspace engine (`vh-codefilm`) | Yes (100% local Rust + tiny-skia CPU / Skia Vulkan GPU + FFmpeg) | None required; optional Pexels B-roll via a secret store at run time only | Fast motion graphics, kinetic typography, shaders, data animations, alpha overlays | Run in `env_clear()` sandbox; inspect agent-readable PNG contact sheets before export |
 | **Remotion** (`remotion-dev/remotion`, `src-01`..`src-03`) | Source-Available Company Licence | Managed Node/Chromium render sandbox | Yes (local headless Chromium + local assets) | Paid Company Licence check required above free eligibility threshold; optional Pexels via `with-key` | SaaS product demos, React/Tailwind UI mockups, `21st.dev` video components | Always verify Company Licence eligibility (`src-03`) before commercial team production; strip env vars |
 | **21st.dev** (`21st.dev/community/video`, `src-05`) | Per-author community registry (varies by component) | Search-first component registry fetched into Remotion sandboxes | Partial (local rendering after fetch; CLI/MCP lookup queries registry) | No paid SaaS required for open community video blocks; never `--public` publish without approval | Reusable React/Tailwind/Remotion titles, cursors, device frames, transitions, and CTAs | Treat fetched code as untrusted data; pass `scan_untrusted_source_tree` and check per-component licence before bundling |
@@ -39,6 +40,7 @@ tags: ["governance", "catalog", "engines", "licensing"]
 
 ## Lane Deep-Dives and Clean-Room Directing Patterns
 
+- **Product geometry (src-32)** follows [[wiki/engines/sculta]]. Check the quad preview and strict GLB before handing the model to huashu-motion for animation.
 - **Editorial Motion Craft (`src-18`):** See [[wiki/huashu-art-motion/huashu-overview]] for Dual-Track Open-Field vs Rail Track authoring, storyboard-first `--stills` inspection, 35+ Art Style Recipes, 9 Explainer Grammars, and `qa.py` / `film_gate.py` / `deliver.py` anti-slideshow enforcement.
 - **Forensic Reference Decomposition (`src-15`):** See [[wiki/engines/rea-video-forensics]] for decomposing reference clips into beat-accurate `VIDEO.md` blueprints before authoring code scenes.
 - **Visual-Diff Motion Convergence (`src-16`):** See [[wiki/engines/reanimate-motion-loop]] for bounded SSIM/pixel-diff refinement loops that lock rendered geometry and easing to target keyframes.

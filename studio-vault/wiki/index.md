@@ -2,7 +2,7 @@
 type: "meta"
 title: "Master Index"
 created: "2026-12-14"
-updated: "2026-12-15"
+updated: "2026-12-20"
 status: "active"
 tags: ["meta", "index"]
 ---
@@ -17,9 +17,10 @@ tags: ["meta", "index"]
 - [[wiki/meta/dashboard|Dashboard]]
 - [[wiki/log|Run Log]]
 - [[AI Team/Agents/agent-index.md|AI Team (23 Specialists)]]
-- [[Workflows/Catalog.md|Production Workflows (28)]]
+- [[Workflows/Catalog.md|Production Workflows (29)]]
 - [[wiki/studio-templates|Studio Templates]]
-- [[Skills/hybrid-directors-cut/SKILL.md|Hybrid Director's Cut Skill]] (`44` skills total, `41` wiki notes, `99` Partition A items)
+- [[Skills/hybrid-directors-cut/SKILL.md|Hybrid Director's Cut Skill]]
+- [[Skills/sculta-3d-modeling/SKILL.md|Sculta 3D Modeling Skill]]
 - [[Workflows/WF-30-hybrid-directors-cut.md|WF-30 Hybrid Director's Cut]]
 - [[Design Craft/INDEX.md|Design Craft Index (Snapshot 2026-12-08, src-13)]]
 - [[Design Craft/SLOP-BANLIST.md|Design Craft Slop Banlist]]
@@ -41,6 +42,7 @@ tags: ["meta", "index"]
 - [[Skills/huashu-design/SKILL.md|Huashu Design Skill]]
 
 ### Engines and Forensics
+- [[wiki/engines/sculta|Sculta 3D Assets for Film]] (`evidence-based`)
 - [[wiki/engines/fframes|FFrames Rust Programmatic Video Engine]] (`evidence-based`)
 - [[wiki/engines/remotion|Remotion v4 Programmatic Video Best Practices]] (`evidence-based`)
 - [[wiki/engines/21st-video|21st.dev Video Components and Search-First Workflow]] (`practitioner`)

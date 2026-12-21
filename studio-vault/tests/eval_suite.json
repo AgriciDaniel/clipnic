@@ -115,6 +115,20 @@
       "must_cite": "src-10",
       "question": "How are specialist prompts structured across Gemini, Claude, and Codex?",
       "scaffold": false
+    },
+    {
+      "id": "sculta-process-and-film",
+      "expected_note": "sculta",
+      "must_mention": [
+        "GPL-3.0-or-later",
+        "out-of-process only",
+        "No sculta-* Cargo dependencies",
+        "load the approved .glb into huashu-motion",
+        "Three.js r186 GLTFLoader"
+      ],
+      "must_cite": "src-32",
+      "question": "How does Clipnic isolate Sculta and hand a product model to the film engine?",
+      "scaffold": false
     }
   ]
 }

@@ -113,6 +113,61 @@ impl EngineRouter {
         let wants_fframes =
             intent.needs_high_speed_vector_or_shader_motion || mentions_explicit_fframes;
 
+        let words: Vec<_> = prompt.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+        let modeling = words
+            .iter()
+            .any(|word| matches!(*word, "sculta" | "glb" | "cad" | "stl" | "stp"))
+            || prompt.contains(".step")
+            || (words.contains(&"step")
+                && (intent
+                    .prompt_summary
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|w| w == "STEP")
+                    || prompt.contains("step file")
+                    || prompt.contains("step export")))
+            || ((words.contains(&"3d") || words.contains(&"parametric"))
+                && [
+                    "model",
+                    "prop",
+                    "enclosure",
+                    "gear",
+                    "mesh",
+                    "asset",
+                    "object",
+                    "part",
+                ]
+                .iter()
+                .any(|term| prompt.contains(term)));
+        if modeling {
+            let live = intent.has_live_camera_or_screen
+                || intent.needs_talking_head_polish
+                || (mentions_talking_head
+                    && ![
+                        "no talking",
+                        "without talking",
+                        "without live talking",
+                        "no live talking",
+                    ]
+                    .iter()
+                    .any(|phrase| prompt.contains(phrase)))
+                || intent.needs_alpha_overlays_over_footage
+                || (prompt.contains("live footage")
+                    && !prompt.contains("without live footage")
+                    && !prompt.contains("no live footage"))
+                || prompt.contains("live video");
+            let mut required_tools = vec!["sculta".to_owned(), "node/huashu-motion".to_owned()];
+            if live {
+                required_tools.push("ffmpeg".to_owned());
+            }
+            return EngineRecommendation {
+                engine: if live { VideoEngineKind::Hybrid } else { VideoEngineKind::HuashuMotion },
+                rationale: "Run Sculta out-of-process to generate a watertight .glb for Huashu Motion (three.js r186).".to_owned(),
+                tradeoffs: vec!["Sculta requires a separate GPL-3.0-or-later external binary. Strict checks can reject non-manifold geometry.".to_owned()],
+                required_tools,
+                recommended_specialists: vec!["Forge".to_owned(), "Dash".to_owned()],
+            };
+        }
+
         if wants_live
             && (intent.needs_alpha_overlays_over_footage
                 || wants_remotion
@@ -287,6 +342,55 @@ impl EngineRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sculta_assets_route_to_motion_or_hybrid() {
+        for prompt in [
+            "3D modeling",
+            "CAD without live talking-head footage",
+            "parametric enclosure",
+            "3D gears",
+            "CAD",
+            "STEP",
+            "GLB",
+            "STL",
+            "Sculta",
+        ] {
+            for live in [false, true] {
+                let result = EngineRouter::recommend(&ProductionIntent {
+                    prompt_summary: prompt.into(),
+                    has_live_camera_or_screen: live,
+                    ..Default::default()
+                });
+                assert_eq!(
+                    result.engine,
+                    if live {
+                        VideoEngineKind::Hybrid
+                    } else {
+                        VideoEngineKind::HuashuMotion
+                    }
+                );
+                assert!(result.required_tools.iter().any(|t| t == "sculta"));
+                assert!(result.rationale.contains("three.js r186"));
+            }
+        }
+        let route = |prompt: &str| {
+            EngineRouter::recommend(&ProductionIntent {
+                prompt_summary: prompt.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            route("Sculta over talking-head footage").engine,
+            VideoEngineKind::Hybrid
+        );
+        assert!(
+            !route("step by step academy tour")
+                .required_tools
+                .iter()
+                .any(|t| t == "sculta")
+        );
+    }
 
     #[test]
     fn huashu_motion_is_primary_default_for_launch_films_and_general_motion() {

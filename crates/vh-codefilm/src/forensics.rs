@@ -81,7 +81,7 @@ impl Default for ReaVideoAdapter {
         let home = std::env::var_os("HOME")
             .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
         Self {
-            venv_bin_path: vh_core::compat::data_root(&home).join("venvs/rea-video/bin/rea-video"),
+            venv_bin_path: vh_core::compat::data_subpath(&home, "venvs/rea-video/bin/rea-video"),
         }
     }
 }

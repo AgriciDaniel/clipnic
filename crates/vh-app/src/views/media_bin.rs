@@ -195,7 +195,7 @@ fn media_cache() -> &'static Mutex<MediaBinViewCache> {
 }
 
 fn earshot_bin_path_in(home: &Path) -> PathBuf {
-    vh_core::compat::data_root(home).join("venvs/earshot/bin/earshot")
+    vh_core::compat::data_subpath(home, "venvs/earshot/bin/earshot")
 }
 
 fn check_earshot_binary_in(home: &Path) -> bool {
@@ -428,8 +428,8 @@ fn spawn_media_background_probe(sound_paths: Vec<PathBuf>, cx: &mut Context<Stud
                 let mut tracks = Vec::new();
                 if let Some(h) = home {
                     let candidates = [
-                        vh_core::compat::data_root(&h).join("engines/huashu-motion"),
-                        vh_core::compat::data_root(&h).join("engines/huashu-art-motion"),
+                        vh_core::compat::data_subpath(&h, "engines/huashu-motion"),
+                        vh_core::compat::data_subpath(&h, "engines/huashu-art-motion"),
                     ];
                     for dir in candidates {
                         let found = scan_huashu_motion_music_tracks(&dir);

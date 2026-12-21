@@ -159,7 +159,7 @@ stages:
 1. **Preflight and material intake (Dash):** Run `om doctor`, `om learn`, and `om grab` on cleared product sources so every shot uses verified UI, copy, and palettes.
 2. **Three directions and swatches (Pixel & Dash):** Build 3 distinct visual direction keyframes (`om still`) and run `om swatch directions.md`; pause for human selection.
 3. **Audio lock and treatment (Echo, Lyra, Dash):** Lock cleared audio (`om music build` or approved track), run `om beats --plot` (and `om voice` if narrated), and approve `treatment.md`.
-4. **Hardest shot first (Forge):** Scaffold with `om new`, build paused GSAP 3.14.2 timelines in `window.__timelines[<id>]` (plus `three.js r186` when depth fits), and prove the hardest shot via `om still`.
+4. **Hardest shot first (Forge):** Scaffold with `om new` (`object-3d` when loading a watertight Sculta `.glb` via `OM3.gltf` per [[Workflows/WF-31-sculta-3d-asset-to-film|WF-31]]), build paused GSAP 3.14.2 timelines in `window.__timelines[<id>]` (plus `three.js r186` when depth fits), and prove the hardest shot via `om still`.
 5. **Static lint and sound mix (Forge & Echo):** Pass `om check` (`0` errors, `0` unresolved layout/contrast/beat warnings), run `om sound` (`-18 LUFS` music, `-8 dB` SFX), and inspect the spectrogram.
 6. **Preview QA and blind check (Lens & Pixel):** Generate the 4 fps `om qa --sheet` contact sheet and pass the 5-item binary audit and blind Lens review.
 7. **Draw-on-Frame and `om studio` loop (Dash, Pixel, Forge):** Iterate point-by-point via Draw-on-Frame + `studio_look_at_shot` and `om studio` -> `om inbox` -> `om look` -> `om set` -> `om done`, then stop `STUDIO_PID`.
@@ -174,4 +174,4 @@ stages:
 ## Runtime and Reference Links
 - Engine and Mini-Brain: [[wiki/huashu-art-motion/huashu-launch-films]], [[wiki/huashu-art-motion/huashu-overview]], [[wiki/huashu-art-motion/anti-slideshow-qa-gates]], [[wiki/huashu-art-motion/asset-licensing-and-security]].
 - Governance and craft standards: [[wiki/governance/engine-selection-matrix]], [[wiki/governance/video-repo-catalog]], [[wiki/governance/licensing-matrix]], [[wiki/craft/visual-directing-and-shot-grammar]], [[wiki/craft/audio-loudness-ebu-r128]].
-- Sibling workflows: [[Workflows/WF-25-huashu-art-motion-film]], [[Workflows/WF-27-huashu-design-visuals]].
+- Sibling workflows: [[Workflows/WF-25-huashu-art-motion-film]], [[Workflows/WF-27-huashu-design-visuals]], [[Workflows/WF-31-sculta-3d-asset-to-film]].

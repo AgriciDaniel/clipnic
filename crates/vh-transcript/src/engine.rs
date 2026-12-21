@@ -20,7 +20,7 @@ fn home() -> Option<PathBuf> {
 
 pub fn directory() -> io::Result<PathBuf> {
     let home = home().ok_or_else(|| io::Error::other("Set HOME for Clipnic transcription"))?;
-    std::path::absolute(vh_core::compat::data_root(&home).join("transcribe"))
+    std::path::absolute(vh_core::compat::data_subpath(&home, "transcribe"))
 }
 
 fn executable(path: &Path) -> bool {

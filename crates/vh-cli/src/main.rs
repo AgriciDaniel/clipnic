@@ -3,6 +3,7 @@ mod commands_director;
 mod commands_huashu;
 mod commands_media;
 mod commands_produce;
+mod commands_sculta;
 mod commands_studio;
 mod commands_timeline;
 mod install;
@@ -69,6 +70,11 @@ pub(crate) struct Cli {
 pub(crate) enum Commands {
     /// Run the integrated stateless MCP 2.0 (2026-07-28) server over STDIO or loopback HTTP.
     Mcp(McpArgs),
+    /// Model, inspect, and render zero-GPU animated 3D clips (`render-video`) with the external Sculta CLI.
+    Sculta {
+        #[command(subcommand)]
+        action: commands_sculta::ScultaAction,
+    },
     /// Read-only static MCP 2.0 compliance and security auditor (18 rules).
     #[command(name = "audit-mcp")]
     AuditMcp(AuditMcpArgs),
@@ -202,7 +208,7 @@ pub(crate) enum Commands {
         #[arg(long, default_value = "Verified by Scout and Clipnic.")]
         caveats: String,
     },
-    /// Recommend the best video engine (`huashu-motion`, `huashu-art-motion`, `huashu-design`, `talking-head`, `fframes`, `remotion-21st`, or `hybrid`).
+    /// Recommend the best video engine (`huashu-motion`, `huashu-art-motion`, `huashu-design`, `talking-head`, `fframes`, `remotion-21st`, `sculta`, or `hybrid`).
     Route {
         #[arg(long)]
         prompt: String,
@@ -504,6 +510,7 @@ fn run_cli(cli: Cli) -> Result<i32> {
         Commands::Transcript {
             action: TranscriptAction::Transcribe { .. },
         } => "transcribe",
+        Commands::Sculta { .. } => "sculta",
         Commands::Mcp(_) => "mcp",
         Commands::AuditMcp(_) => "audit-mcp",
         Commands::Install(_) => "install",
@@ -566,6 +573,7 @@ fn dispatch(root: &Path, command: Commands, json: bool) -> Result<i32> {
     let vault = StudioVault::new(root);
 
     match command {
+        Commands::Sculta { action } => return commands_sculta::run(&vault, action, json),
         Commands::Mcp(args) => {
             handle_mcp(&vault, args)?;
         }

@@ -771,6 +771,7 @@ fn strip_src_suffix(slug: &str) -> String {
 
 fn canonical_capability_id(slug: &str) -> Option<(&'static str, &'static str)> {
     match slug {
+        "sculta" | "sculta-3d" | "sculta-3d-modeling" => Some(("engine:sculta", "engine")),
         "huashu-motion" | "huashu-launch-film" | "om" => Some(("engine:huashu-motion", "engine")),
         "huashu-art-motion" | "huashu" | "huashu-art" => {
             Some(("engine:huashu-art-motion", "engine"))
@@ -1680,6 +1681,22 @@ impl SeedSpec {
 fn fallback_seed_records(now: &str) -> Vec<CapabilityRouteRecord> {
     let specs = [
         SeedSpec {
+            capability_id: "engine:sculta",
+            kind: "engine",
+            title: "Sculta",
+            summary: "Build, inspect, and render watertight parametric 3D CAD models, animated 3D turntable videos, and PBR GLB assets with the external Sculta CLI.",
+            license: "GPL-3.0-or-later (External Subprocess Only)",
+            status: "active",
+            priority: 84,
+            keywords: &[
+                "sculta", "3d", "3d model", "3d video", "3d animation", "cad", "glb", "step",
+                "3mf", "stl", "obj", "mesh", "blueprint", "sculta-pipe", "parametric",
+                "parametric 3d", "headless 3d", "three.js asset", "hardware", "mechanical",
+                "gear", "gears", "enclosure", "product model", "turntable", "render_video",
+                "watertight", "manifold",
+            ],
+        },
+        SeedSpec {
             capability_id: "skill:hybrid-directors-cut",
             kind: "skill",
             title: "Hybrid Director's Cut",
@@ -2071,14 +2088,14 @@ mod tests {
 
         assert_eq!(first.catalog_entries, 0);
         assert_eq!(first.skill_entries, 0);
-        assert_eq!(first.fallback_entries, 15);
-        assert_eq!(first.total_routes, 15);
+        assert_eq!(first.fallback_entries, 16);
+        assert_eq!(first.total_routes, 16);
         assert_eq!(second, first);
 
         let routes = ledger.list_capability_routes().expect("list routes");
-        assert_eq!(routes.len(), 15);
+        assert_eq!(routes.len(), 16);
         let unique_ids: BTreeSet<&str> = routes.iter().map(|r| r.capability_id.as_str()).collect();
-        assert_eq!(unique_ids.len(), 15);
+        assert_eq!(unique_ids.len(), 16);
     }
 
     #[test]
@@ -2131,8 +2148,8 @@ Align every card transition to the AudioMap downbeat.
 
         assert_eq!(summary.catalog_entries, 3);
         assert_eq!(summary.skill_entries, 1);
-        assert_eq!(summary.fallback_entries, 14);
-        assert_eq!(summary.total_routes, 18);
+        assert_eq!(summary.fallback_entries, 15);
+        assert_eq!(summary.total_routes, 19);
 
         let routes = ledger.list_capability_routes().expect("list routes");
         let fframes = routes
@@ -2178,6 +2195,35 @@ Align every card transition to the AudioMap downbeat.
     }
 
     #[test]
+    fn sculta_catalog_aliases_preserve_the_separate_vault_skill() {
+        for alias in ["sculta", "sculta-3d", "sculta-3d-modeling"] {
+            assert_eq!(canonical_capability_id(alias), Some(("engine:sculta", "engine")));
+        }
+        let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../studio-vault");
+        let (routes, _, _, _) = collect_routes_from_vault_best_effort(&vault, "test");
+        assert_eq!(routes["skill:sculta-3d-modeling"].kind, "skill");
+        assert_eq!(routes["engine:sculta"].kind, "engine");
+        let ranked = rank_capability_routes(
+            routes.into_values().collect(),
+            "create a watertight 3d glb CAD enclosure in sculta",
+            1,
+        );
+        assert!(matches!(
+            ranked[0].capability_id.as_str(),
+            "engine:sculta" | "skill:sculta-3d-modeling"
+        ));
+        let gear_ranked = rank_capability_routes(
+            collect_routes_from_vault_best_effort(&vault, "test")
+                .0
+                .into_values()
+                .collect(),
+            "parametric 3d meshing spur gears hardware video",
+            1,
+        );
+        assert_eq!(gear_ranked[0].capability_id, "engine:sculta");
+    }
+
+    #[test]
     fn ranking_accuracy_routes_core_engines_to_top_slot() {
         let (tmp, mut ledger) = open_temp_ledger();
         let empty_vault = tmp.path().join("vault");
@@ -2187,6 +2233,10 @@ Align every card transition to the AudioMap downbeat.
             .expect("sync seeds");
 
         let cases = [
+            (
+                "create a watertight 3d glb CAD enclosure in sculta",
+                "engine:sculta",
+            ),
             (
                 "huashu painterly 09_postimp kurzgesagt explainer",
                 "engine:huashu-art-motion",
@@ -2267,7 +2317,7 @@ keywords: [\"ephemeral-skill\"]
             .sync_capability_routes_from_vault(&vault_root)
             .expect("initial sync");
         assert_eq!(first.skill_entries, 1);
-        assert_eq!(first.total_routes, 16);
+        assert_eq!(first.total_routes, 17);
 
         let before = ledger.list_capability_routes().expect("list before delete");
         assert!(
@@ -2282,8 +2332,8 @@ keywords: [\"ephemeral-skill\"]
             .sync_capability_routes_from_vault(&vault_root)
             .expect("resync after delete");
         assert_eq!(second.skill_entries, 0);
-        assert_eq!(second.fallback_entries, 15);
-        assert_eq!(second.total_routes, 15);
+        assert_eq!(second.fallback_entries, 16);
+        assert_eq!(second.total_routes, 16);
 
         let after = ledger.list_capability_routes().expect("list after delete");
         assert!(
@@ -2328,8 +2378,8 @@ keywords: [\"ephemeral-skill\"]
 
         assert_eq!(summary.catalog_entries, 0);
         assert_eq!(summary.skill_entries, 0);
-        assert_eq!(summary.fallback_entries, 15);
-        assert_eq!(summary.total_routes, 15);
+        assert_eq!(summary.fallback_entries, 16);
+        assert_eq!(summary.total_routes, 16);
 
         let routes = ledger.list_capability_routes().expect("list routes");
         assert!(
@@ -2410,8 +2460,8 @@ keywords: [\"ephemeral-skill\"]
             .expect("sync vault");
         assert_eq!(summary.catalog_entries, 2);
         assert_eq!(summary.skill_entries, 0);
-        assert_eq!(summary.fallback_entries, 14);
-        assert_eq!(summary.total_routes, 16);
+        assert_eq!(summary.fallback_entries, 15);
+        assert_eq!(summary.total_routes, 17);
     }
 
     #[cfg(unix)]
@@ -2529,8 +2579,8 @@ keywords: [\"ephemeral-skill\"]
             .sync_capability_routes_from_vault(&vault_root)
             .expect("sync catalog");
         assert_eq!(summary.catalog_entries, 8);
-        assert_eq!(summary.fallback_entries, 8);
-        assert_eq!(summary.total_routes, 16);
+        assert_eq!(summary.fallback_entries, 9);
+        assert_eq!(summary.total_routes, 17);
 
         let routes = ledger.list_capability_routes().expect("list routes");
         for route in &routes {

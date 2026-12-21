@@ -6,10 +6,11 @@ Pinned engine: `~/.local/share/clipnic/engines/huashu-motion` (`om.js`, Node + G
 Set the film canvas and timeline to the shot dimensions and duration. Set `FPS` to its frame rate.
 ```bash
 HM="$HOME/.local/share/clipnic/engines/huashu-motion"
+if [ ! -d "$HM" ]; then HM="$HOME/.local/share/video-hub-pro/engines/huashu-motion"; fi
 OM="$HM/cli/om.js"
 DIR="work/shots/<id>"
 
-# Scaffold from empty folder (templates: blank, keynote-ui, kinetic-type, etc.)
+# Scaffold from empty folder (templates: blank, object-3d, keynote-ui, kinetic-type, etc.)
 timeout 60 node "$OM" new "$DIR/src" --template blank < /dev/null
 # Edit $DIR/src/index.html: set data-om-signature="off" on #film, wire window.__timelines['film']
 
@@ -24,6 +25,12 @@ timeout 120 node "$OM" render "$DIR/src" --transparent --format webm --fps "$FPS
 
 # Production probes and decodes the clip. Repeat manually only to diagnose a failure.
 ```
+
+## Sculta 3D GLB + Flagship PBR Look-Dev
+For 3D product hardware shots built with [[Stations/sculta.md|Sculta]] ([[Workflows/WF-31-sculta-3d-asset-to-film|WF-31]]):
+- Scaffold `--template object-3d`, copy the strict-verified `work/3d/<asset>/scene.glb` into `$DIR/src/assets/scene.glb`, and set `data-om-signature="off"` on `#film`.
+- Load the local `.glb` via `OM3.gltf('assets/scene.glb')` (XHR/Blob wrapper for `file://`). Sculta exports Y-up in SI meters (`sculta_yup: true`), so normalize scale onto `y = 0` with `THREE.Box3` and wrap named parts (`getObjectByName`) in local pivots for moving-part animation.
+- For flagship 4K (`3840x2160` at `30 fps`) or `1080p` (`60 fps`) product commercials (both fit inside the 300s Linux `--software` render budget; avoid full-screen 4K software DoF BokehPass), copy `studio-vault/assets/sculta-product-studio.js` into `vendor/` to enable the offline float-HDR studio softbox PMREM rig, procedural brushed-metal/anodized micro-roughness maps, grounded soft contact shadows, live OLED overlays, and `om sound` foley described in [[Stations/sculta.md|Stations/sculta.md]].
 
 For alpha WebM diagnostics, put `-c:v libvpx-vp9` before `-i` so alpha (`yuva420p`) is decoded:
 ```bash

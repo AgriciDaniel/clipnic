@@ -321,11 +321,10 @@ pub struct LayaDecisionEngine {
 
 impl Default for LayaDecisionEngine {
     fn default() -> Self {
-        let base =
-            vh_core::compat::data_root(Path::new(&std::env::var_os("HOME").unwrap_or_default()));
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         Self {
-            venv_dir: base.join("venvs").join("laya"),
-            cache_dir: base.join("cache").join("laya"),
+            venv_dir: vh_core::compat::data_subpath(&home, "venvs/laya"),
+            cache_dir: vh_core::compat::data_subpath(&home, "cache/laya"),
             device: DEFAULT_DEVICE.to_owned(),
             timeout_secs: DEFAULT_LAYA_TIMEOUT_SECS,
             authority: DecisionAuthority::LocalReversibleOnly,

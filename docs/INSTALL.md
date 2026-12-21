@@ -185,6 +185,19 @@ Skip anything you don't use. The studio skill installer supplies none of these e
 | Code renders | Install [Bubblewrap](https://github.com/containers/bubblewrap) or Podman for jobs requiring a Linux sandbox. Those jobs refuse to run without one. For [FFrames](https://github.com/dmtrKovalenko/fframes) use Cargo and cargo-fframes. Vulkan acceleration is optional. [Remotion](https://www.remotion.dev/docs/) and [21st](https://21st.dev/community/video) compositions need the Node toolchain and browser dependencies; Remotion is not bundled and requires a [Company License](https://www.remotion.dev/license) for for-profit organizations with 4 or more people. Standard FFmpeg exports work separately. |
 | Specialist tools | [Herdr](https://github.com/herdrdev/herdr) adds background workers. For additional rendering and design workflows, follow the upstream setup for [Huashu Motion](https://github.com/alchaincyf/huashu-motion), [Art Motion](https://github.com/alchaincyf/huashu-art-motion) and [Design](https://github.com/alchaincyf/huashu-design), including Chromium and the specified Node or Python dependencies. [Nuwa](https://github.com/alchaincyf/nuwa-skill) and [Darwin](https://github.com/alchaincyf/darwin-skill) add persona and skill workflows. Missing tools affect their own workflows. |
 
+## Optional Sculta 3D modeling
+
+[Sculta v0.4.7](https://github.com/wrong-nebula/sculta/releases/tag/v0.4.7) builds watertight 3D models, 4-view previews, dimensioned SVG blueprints, and zero-GPU animated 3D MP4 clips (`clipnic sculta render-video` / MCP `sculta_action="render_video"`) locally. Approve the install first, then run:
+
+```bash
+clipnic sculta install
+clipnic sculta doctor
+```
+
+The installer verifies the release archive against its pinned SHA-256 before extraction and stops on any mismatch. Check that `clipnic sculta doctor` finds version `0.4.7` under `~/.local/share/clipnic/engines/sculta/bin/` or on `PATH`. For 4K studio PBR lighting in `huashu-motion`, load the exported `.glb` with `studio-vault/assets/sculta-product-studio.js` as documented in the [Sculta station card](../studio-vault/Stations/sculta.md).
+
+Sculta is GPL-3.0-or-later. Clipnic runs `sculta` and `sculta-mcp` out-of-process only. The `.blend` bridge is disabled and Blender is unnecessary.
+
 ## Optional API keys
 
 Set `PEXELS_API_KEY` for Pexels or `GEMINI_API_KEY` for Veo in the environment that launches Clipnic. Veo also accepts `GOOGLE_AI_API_KEY` if the first variable is empty.
