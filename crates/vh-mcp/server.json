@@ -3,7 +3,7 @@
   "name": "io.github.agricidaniel/clipnic",
   "title": "Clipnic MCP 2.0 Server",
   "description": "Stateless MCP 2.0 (2026-07-28) server for Clipnic with Partition A studio skills, durable SEP-2663 tasks, Two-Partition Brainstein RAG, multi-track timeline CAS editing, and human approvals in the Clipnic window.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "repository": {
     "url": "https://github.com/AgriciDaniel/clipnic",
     "source": "github"
