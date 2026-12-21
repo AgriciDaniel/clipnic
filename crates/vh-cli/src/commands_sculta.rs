@@ -72,7 +72,7 @@ pub enum ScultaAction {
         #[arg(long)]
         unit: Option<String>,
     },
-    /// Render an animated 3D MP4 clip directly via Sculta's zero-GPU camera renderer + `FFmpeg`.
+    /// Render an animated 3D MP4 clip directly via Sculta's zero-GPU camera renderer + `FFmpeg` (`duration * fps <= 600` frames).
     RenderVideo {
         script_or_dash: PathBuf,
         #[arg(long)]
@@ -83,8 +83,10 @@ pub enum ScultaAction {
         unit: Option<String>,
         #[arg(long, default_value = "hero_arc")]
         motion: String,
+        /// Duration in seconds (0.5..=20.0; duration * fps must be <= 600 frames).
         #[arg(long, default_value_t = 3.0)]
         duration: f32,
+        /// Frame rate (12..=60; duration * fps must be <= 600 frames).
         #[arg(long, default_value_t = 30)]
         fps: u32,
         #[arg(long, default_value_t = 1280)]
@@ -103,6 +105,7 @@ pub enum ScultaAction {
         no_strict: bool,
         #[arg(long)]
         allow_project_imports: bool,
+        /// Overall job wall-clock deadline in seconds (1..=3600).
         #[arg(long, default_value_t = 180)]
         timeout: u64,
     },
@@ -333,7 +336,7 @@ impl Drop for Staging {
 fn install(version: &str, dry_run: bool, json: bool) -> Result<()> {
     let asset = ScultaAdapter::release_asset_for_current_platform(version)?;
     let home = vh_core::compat::var_os("HOME").unwrap_or_default();
-    let dir = vh_core::compat::data_subpath(Path::new(&home), "engines/sculta/bin");
+    let dir = vh_core::compat::canonical_data_subpath(Path::new(&home), "engines/sculta/bin");
     if dry_run {
         if json {
             return emit_json(&json!({
@@ -348,9 +351,7 @@ fn install(version: &str, dry_run: bool, json: bool) -> Result<()> {
         println!("Sculta install dry-run ({})", asset.target_triple);
         println!("  download: {}", asset.download_url);
         println!("  sha256:   {}", asset.sha256_url);
-        if let Some(pin) = asset.pinned_sha256 {
-            println!("  pin:      {pin}");
-        }
+        println!("  pin:      {}", asset.pinned_sha256);
         println!("  dest:     {}", dir.display());
         return Ok(());
     }
@@ -367,6 +368,7 @@ fn install(version: &str, dry_run: bool, json: bool) -> Result<()> {
     ] {
         let status = Command::new("curl")
             .args([
+                "-q",
                 "-fsSL",
                 "--proto",
                 "=https",
@@ -389,9 +391,7 @@ fn install(version: &str, dry_run: bool, json: bool) -> Result<()> {
         &hash,
     )?;
     ensure!(
-        asset
-            .pinned_sha256
-            .is_none_or(|pin| pin.eq_ignore_ascii_case(&hash)),
+        asset.pinned_sha256.eq_ignore_ascii_case(&hash),
         "Sculta pin mismatch"
     );
 

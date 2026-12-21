@@ -208,7 +208,7 @@ pub(crate) enum Commands {
         #[arg(long, default_value = "Verified by Scout and Clipnic.")]
         caveats: String,
     },
-    /// Recommend the best video engine (`huashu-motion`, `huashu-art-motion`, `huashu-design`, `talking-head`, `fframes`, `remotion-21st`, `sculta`, or `hybrid`).
+    /// Recommend the best video engine (`huashu-motion`, `huashu-art-motion`, `huashu-design`, `talking-head`, `fframes`, `remotion-21st`, or `hybrid`, plus `sculta` in `required_tools` for 3D CAD assets).
     Route {
         #[arg(long)]
         prompt: String,

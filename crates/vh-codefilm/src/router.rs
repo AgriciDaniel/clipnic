@@ -126,19 +126,29 @@ impl EngineRouter {
                     || prompt.contains("step file")
                     || prompt.contains("step export")))
             || ((words.contains(&"3d") || words.contains(&"parametric"))
-                && [
-                    "model",
-                    "prop",
-                    "enclosure",
-                    "gear",
-                    "mesh",
-                    "asset",
-                    "object",
-                    "part",
-                ]
-                .iter()
-                .any(|term| prompt.contains(term)));
-        if modeling {
+                && words.iter().any(|word| {
+                    matches!(
+                        *word,
+                        "model"
+                            | "models"
+                            | "modeling"
+                            | "prop"
+                            | "props"
+                            | "enclosure"
+                            | "enclosures"
+                            | "gear"
+                            | "gears"
+                            | "mesh"
+                            | "meshes"
+                            | "asset"
+                            | "assets"
+                            | "object"
+                            | "objects"
+                            | "part"
+                            | "parts"
+                    )
+                }));
+        if modeling && !wants_remotion && !wants_fframes {
             let live = intent.has_live_camera_or_screen
                 || intent.needs_talking_head_polish
                 || (mentions_talking_head
@@ -389,6 +399,22 @@ mod tests {
                 .required_tools
                 .iter()
                 .any(|t| t == "sculta")
+        );
+        // Substring false-positive guard: "3D particle intro" must not match "part".
+        assert!(
+            !route("3D particle intro")
+                .required_tools
+                .iter()
+                .any(|t| t == "sculta")
+        );
+        // Explicit Remotion and FFrames requests take precedence over Sculta modeling heuristics.
+        assert_eq!(
+            route("Remotion 3D model tour").engine,
+            VideoEngineKind::Remotion21st
+        );
+        assert_eq!(
+            route("FFrames 3D mesh shader").engine,
+            VideoEngineKind::FFrames
         );
     }
 

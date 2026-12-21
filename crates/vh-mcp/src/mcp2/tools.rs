@@ -675,12 +675,12 @@ fn studio_media_tool_input_schema() -> Value {
         "render_size": {"type":"integer", "minimum":1, "maximum":4096},
         "draw_blueprint": {"type":"boolean"},
         "scene": {"type":"boolean"},
-        "allow_project_imports": {"type":"boolean"},
+        "allow_project_imports": {"type":"boolean", "description":"Default false (--no-fs). When true, Sculta allows mesh load() only inside the canonical project root."},
         "profile": {"type":"string", "enum":["general","mechanical","print"]},
         "topic": {"type":"string", "enum":["deform","curves","uv","remesh","scene"]},
         "gbnf": {"type":"boolean"},
-        "camera_motion": {"type":"string", "enum":SCULTA_ALLOWED_CAMERA_MOTIONS},
-        "duration_secs": {"type":"number", "minimum":0.5, "maximum":20.0},
+        "camera_motion": {"type":"string", "enum":SCULTA_ALLOWED_CAMERA_MOTIONS, "description":"Camera motion preset for render_video: orbit, hero_arc, dolly_in, elevate, or static."},
+        "duration_secs": {"type":"number", "minimum":0.5, "maximum":20.0, "description":"Render duration in seconds (0.5..=20.0). Note: duration_secs * fps must be <= 600 frames; fps must be 12..=60 and dimensions 256..=1920 x 256..=1080."},
         "fov_y_degrees": {"type":"number", "minimum":15.0, "maximum":90.0},
         "elevation_deg": {"type":"number", "minimum":-60.0, "maximum":80.0},
         "export_glb": {"type":"boolean"}
@@ -6326,10 +6326,13 @@ fn sculta_media(args: &Map<String, Value>, state: &McpServerState) -> Result<Val
             let r = adapter
                 .inspect_mesh(&dir, Path::new(&rel), unit)
                 .map_err(failure)?;
+            let warnings = sanitize_sculta_warnings(&r.warnings, state.vault.root(), &dir);
             if !r.ok {
-                return Err(tool_err(&json!({"error":"sculta_inspect_failed"})));
+                return Err(tool_err(
+                    &json!({"error":"sculta_inspect_failed","warnings":warnings}),
+                ));
             }
-            json!({"watertight":r.watertight,"non_manifold_edges":r.non_manifold_edges})
+            json!({"watertight":r.watertight,"non_manifold_edges":r.non_manifold_edges,"warnings":warnings})
         }
         "eval" => {
             let dir = project()?;

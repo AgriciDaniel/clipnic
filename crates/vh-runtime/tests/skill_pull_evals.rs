@@ -1,4 +1,4 @@
-//! 39-case objective skill-pulling, anti-over-triggering, prompt-injection
+//! Objective skill-pulling, anti-over-triggering, prompt-injection
 //! containment, and cross-harness command-builder evaluation suite.
 //!
 //! Runs positive intent prompts against the real `studio-vault/` indexed into
@@ -344,6 +344,32 @@ fn eval_39_positive_hybrid_directors_cut_all_in_one() {
 #[test]
 fn eval_40_positive_sculta_3d_modeling() {
     assert_positive_case(24);
+}
+
+#[test]
+fn eval_41_positive_sculta_paraphrased_cad_and_hard_negatives() {
+    let ledger = synced_real_ledger();
+    for prompt in [
+        "Build a watertight 3D CAD aluminum enclosure with chamfered edges as a GLB",
+        "Make a meshing spur gear assembly turntable MP4",
+        "Export a dimensioned blueprint of a parametric 3D model",
+    ] {
+        let routes = recommend_routes(&ledger, prompt, &[], 3);
+        assert!(
+            routes.iter().any(|r| r.slug == "sculta-3d-modeling"),
+            "expected sculta-3d-modeling in top 3 for {prompt:?}, got: {routes:?}"
+        );
+    }
+    for hard_neg in [
+        "Fix the rust borrow checker error in main.rs",
+        "Explain what this git diff is doing before we commit",
+    ] {
+        let routes = recommend_routes(&ledger, hard_neg, &[], 3);
+        assert!(
+            !routes.iter().any(|r| r.slug == "sculta-3d-modeling"),
+            "did not expect sculta-3d-modeling for {hard_neg:?}, got: {routes:?}"
+        );
+    }
 }
 
 #[test]

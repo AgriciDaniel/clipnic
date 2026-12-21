@@ -61,7 +61,9 @@ pub fn preferred(current: PathBuf, old: PathBuf) -> PathBuf {
     if current
         .symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        && old.exists()
+        && old
+            .symlink_metadata()
+            .is_ok_and(|m| !m.file_type().is_symlink())
     {
         old
     } else {
@@ -100,6 +102,19 @@ pub fn data_subpath(home: &Path, rel: impl AsRef<Path>) -> PathBuf {
         parent.join("clipnic").join(rel),
         parent.join(OLD_ID).join(rel),
     )
+}
+
+/// Resolves the canonical write destination under Clipnic's data root without falling back
+/// to the legacy `video-hub-pro` namespace. Use for fresh managed-engine installations.
+pub fn canonical_data_subpath(home: &Path, rel: impl AsRef<Path>) -> PathBuf {
+    let rel = rel.as_ref();
+    if let Some(dir) = var_os("CLIPNIC_DATA_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir).join(rel);
+    }
+    let parent = env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| home.join(".local/share"), PathBuf::from);
+    parent.join("clipnic").join(rel)
 }
 
 pub fn skill_slug(slug: &str) -> &str {
@@ -166,6 +181,17 @@ mod tests {
             ),
             share.join("clipnic/engines/new-engine")
         );
+
+        // Symlinked legacy subpaths must never be selected over the canonical path.
+        #[cfg(unix)]
+        {
+            let target = root.join("outside-target");
+            std::fs::create_dir_all(&target).expect("create target");
+            let sym_old = share.join("video-hub-pro/engines/symlinked-engine");
+            std::os::unix::fs::symlink(&target, &sym_old).expect("symlink legacy path");
+            let canonical = share.join("clipnic/engines/symlinked-engine");
+            assert_eq!(preferred(canonical.clone(), sym_old), canonical);
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

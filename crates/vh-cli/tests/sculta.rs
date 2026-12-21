@@ -53,7 +53,7 @@ fn sculta_install_plan_is_offline() {
     );
     assert_eq!(plan["download_url"], expected.download_url);
     assert_eq!(plan["sha256_url"], expected.sha256_url);
-    assert_eq!(plan["pinned_sha256"], expected.pinned_sha256.unwrap());
+    assert_eq!(plan["pinned_sha256"], expected.pinned_sha256);
     assert!(!tmp.path().join("engines").exists());
 
     // Human-readable dry-run output without --json.
