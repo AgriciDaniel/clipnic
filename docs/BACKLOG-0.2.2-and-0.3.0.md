@@ -1,7 +1,7 @@
 # Clipnic Backlog: Deferred v0.2.2 Medium/Low Items and v0.3.0 Features
 
 Captured from the 2026-12-21 live dogfooding run, independent Claude audit on `clipnic-v021-youtube`, and Round 2 cross-model hardening review (`review-r2.md`).
-The `fix/0.2.2-hardening` branch implements only the five Critical and High fixes (**P1 through P5**); every item below (`B1` through `B25`) is intentionally deferred and untouched on that branch.
+The `fix/0.2.2-hardening` branch implements only the five Critical and High fixes (**P1 through P5**); every item below (`B1` through `B26`) is intentionally deferred and untouched on that branch.
 
 ## Deferred v0.2.2 Items (Medium and Low)
 
@@ -44,3 +44,4 @@ Captured from `review-r2.md` (Claude Fable 5.2, lane `t1mh`, Verdict: `PASS`, 0 
 | **B23** (`L3`) | Low | `parse_ndjson_line` drops any invalid `{`-prefixed line for all engines (plain-text pretty-printed JSON would lose its opening `{`; safe for current stream-json engines, revisit if a plain-text engine is added). | `crates/vh-runtime/src/engine.rs` (`parse_ndjson_line`) |
 | **B24** (`L6`) | Low | Anti-slideshow gate errors and its 60 s timeout in `run_final_check` are swallowed with `.ok()` with no warning note or cancel callback; record a non-fatal warning note in production telemetry and wire cancellation. | `crates/vh-produce/src/lib.rs` (`run_final_check`) |
 | **B25** (`L7`) | Low | Bare filenames with unlisted extensions and loose words from spaced paths survive path scrubbing in `failures.jsonl`, and raw blocked summaries remain unredacted in project-local `production.json`, `work/check.json`, `response*.txt`, and stderr. | `crates/vh-core/src/failure.rs` (`scrub_paths`), `crates/vh-produce/src/lib.rs` |
+| **B26** | Low | Flaky test and possible real cleanup race after owner `SIGKILL`: `proc::tests::no_worker_cgroup_dirs_left_after_normal_exit_error_and_sigkill` failed once under parallel load (two concurrent `agy` runs) leaving an empty `vh-w` cgroup directory uncleaned; pre-existing on `main` (`proc.rs` unchanged on `0.2.2`, passed 2/2 follow-up full runs). | `crates/vh-core/src/proc.rs` (`no_worker_cgroup_dirs_left_after_normal_exit_error_and_sigkill`) |
