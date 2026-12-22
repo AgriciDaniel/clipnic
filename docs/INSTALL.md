@@ -2,15 +2,39 @@
 
 Start with the editor. Add an assistant if you want chat or agent runs. Local speech recognition is an optional download. You can [export captions from timed words](#word-timestamps) without it.
 
-## Upgrading from 0.1.0 to 0.1.1
+## Updating
 
-1. Close Clipnic and stop any running CLI and MCP processes.
-2. Back up `studio-vault/_system/ledger.sqlite3` from your current vault before opening it with 0.1.1.
-3. Upgrade `clipnic`, `clipnic-mcp` and `clipnic-app` together before restarting.
+Run these steps in a terminal in the root of your Clipnic clone.
 
-Running `clipnic project archive` moves the project folder from `Projects/Active/` to `Projects/Archived/`. In 0.1.1, it also marks the project archived in SQLite and prints the new folder path to stderr when it moves the folder. To restore a CLI-archived project in the desktop app, move the folder back to `Projects/Active/` first.
+1. Close Clipnic and your AI clients, and stop any running CLI and MCP processes.
+2. Back up `studio-vault`. It holds your projects and the project database. If your vault is somewhere else, back up that folder.
+
+   ```sh
+   cp -a studio-vault "../studio-vault-backup-$(date +%F-%H%M)"
+   ```
+
+3. Get the new version and build it. This builds `clipnic`, `clipnic-mcp` and `clipnic-app` together. If you keep copies elsewhere, replace all three. On Fedora Atomic, use the [build command with the extra search path](#fedora-atomic) if you needed it before.
+
+   ```sh
+   git pull
+   cargo build --release
+   ```
+
+4. Update the installed skills and the launcher. An old skill keeps telling your assistant about features that have changed. The installer writes to all three assistants and backs up the skill folders it replaces. Name one with `--target claude`, `codex` or `agy`.
+
+   ```sh
+   ./target/release/clipnic install --target all
+   ```
+
+5. Start Clipnic and your AI clients again, so that they use the new MCP server. To check, run `./target/release/clipnic --version`.
+
+If `git pull` stops because you changed a file that came with Clipnic, copy your version somewhere else, restore the original with `git restore <file>` and pull again.
+
+If you keep your own vault outside the clone, `git pull` does not change it. Copy the new `studio-vault` pages into it before step 4, because the installer copies the skills from the vault it uses (`./studio-vault`, or the folder in `CLIPNIC_VAULT`).
 
 ## Linux packages
+
+Use FFmpeg 6.1 or newer. Older versions are untested. `ffmpeg -version` shows yours.
 
 Use the line for your distribution on an up-to-date x86-64 desktop. These are package lists for the linked package managers. They have not been tested on fresh systems. The Ubuntu list follows the [Linux CI job](../.github/workflows/ci.yml).
 
@@ -71,6 +95,8 @@ Keep the executables together in `./target/release/`. The CLI is `clipnic`, the 
 The sample should list `PROJECT.md` and `clipnic-project.json`. The example videos mentioned in the note are not bundled. A fresh `clipnic project list` can be empty because it reads the local project database.
 
 Keep [studio-vault](../studio-vault/) in the checkout and writable. Back it up before replacing the checkout. It holds your projects.
+
+Running `clipnic project archive` moves the project folder from `Projects/Active/` to `Projects/Archived/`, marks the project archived in the database and prints the new folder path. To restore a CLI-archived project in the desktop app, move the folder back to `Projects/Active/` first.
 
 1. Read `pillars.media` in the Doctor output. Look for `ffmpeg_ok`, `ffprobe_ok` and `ffplay_ok`. The top-level `ok` checks only the first two.
 2. Open `./target/release/clipnic-app` from your file manager. In **Settings > Tools**, select **Re-check**. Check the vault and media rows. Optional tools can stay amber.

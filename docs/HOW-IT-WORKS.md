@@ -42,7 +42,7 @@ A cut changes which parts of the recording play without touching your source fil
 
 Atlas (orchestrator) leads new chats by default. Ask for a pause cut and Vega can handle it directly. Ask for a cut and captions together and Atlas brings the specialists together and reviews their work. Nova can also coordinate a team. The [agent protocol](AGENT-PROTOCOL.md) explains handoffs, steering and cancellation.
 
-The [studio vault](../studio-vault/) is a plain folder on your computer. Its 23 AI specialists, 44 skills, 28 workflows and 42 linked wiki notes live as Markdown files alongside your projects.
+The [studio vault](../studio-vault/) is a plain folder on your computer. Its 23 AI specialists, 45 skills, 29 workflows and 43 linked wiki notes live as Markdown files alongside your projects.
 
 You can work directly in the desktop app, run `clipnic` from a terminal, or connect Claude Code or Codex [over MCP 2.0](../README.md#connect-claude-code-or-codex-via-mcp). A connected assistant may call an online model provider, so review its settings before giving it access to private projects.
 
@@ -73,7 +73,7 @@ flowchart TB
 | [`vh-app`](../crates/vh-app/) | Native Rust + GPUI desktop editor |
 | [`vh-cli`](../crates/vh-cli/) | The `clipnic` command-line interface |
 | [`clipnic-mcp`](../crates/vh-mcp/) | MCP 2.0 server for Claude Code, Codex and other clients |
-| [`studio-vault`](../studio-vault/) | Projects, 23 AI specialists, 44 skills and 28 workflows |
+| [`studio-vault`](../studio-vault/) | Projects, 23 AI specialists, 45 skills and 29 workflows |
 | [`docs`](.) | Guides, settings reference and media assets |
 
 ## Speed and reliability
