@@ -7794,7 +7794,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vh-app"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gpui-kit",
  "image",
@@ -7822,7 +7822,7 @@ dependencies = [
 
 [[package]]
 name = "vh-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -7851,7 +7851,7 @@ dependencies = [
 
 [[package]]
 name = "vh-codefilm"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "jiff 0.2.46",
  "libc",
@@ -7868,7 +7868,7 @@ dependencies = [
 
 [[package]]
 name = "vh-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "hex",
  "libc",
@@ -7882,7 +7882,7 @@ dependencies = [
 
 [[package]]
 name = "vh-edl"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "jiff 0.2.46",
  "libc",
@@ -7899,7 +7899,7 @@ dependencies = [
 
 [[package]]
 name = "vh-herdr"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "serde",
@@ -7910,7 +7910,7 @@ dependencies = [
 
 [[package]]
 name = "vh-ledger"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "jiff 0.2.46",
  "rusqlite",
@@ -7924,7 +7924,7 @@ dependencies = [
 
 [[package]]
 name = "vh-mcp"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -7949,7 +7949,7 @@ dependencies = [
 
 [[package]]
 name = "vh-media"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "serde",
@@ -7963,7 +7963,7 @@ dependencies = [
 
 [[package]]
 name = "vh-polish"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "serde",
@@ -7976,7 +7976,7 @@ dependencies = [
 
 [[package]]
 name = "vh-produce"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "hex",
  "jiff 0.2.46",
@@ -7998,7 +7998,7 @@ dependencies = [
 
 [[package]]
 name = "vh-runtime"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "jiff 0.2.46",
  "libc",
@@ -8015,7 +8015,7 @@ dependencies = [
 
 [[package]]
 name = "vh-score"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "jiff 0.2.46",
  "serde",
@@ -8031,7 +8031,7 @@ dependencies = [
 
 [[package]]
 name = "vh-timeline"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "jiff 0.2.46",
  "libc",
@@ -8045,7 +8045,7 @@ dependencies = [
 
 [[package]]
 name = "vh-transcript"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -8056,7 +8056,7 @@ dependencies = [
 
 [[package]]
 name = "vh-vault"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "hex",
  "libc",
