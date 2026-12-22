@@ -94,3 +94,41 @@ fn expired_decision() {
 fn malformed_decision() {
     check_expiry("invalid");
 }
+
+#[test]
+fn card_text_cannot_hide_or_reorder_itself() {
+    let (_tmp, _, mut ledger, slug) = setup_ledger();
+    let mut request = |target: &str, cost: &str, blast: &str| {
+        ledger
+            .request_approval(
+                &slug,
+                ActionClass::Spend,
+                ArtifactHash::of_slice(b"a"),
+                target,
+                cost,
+                blast,
+                "undo",
+                600,
+                &ClientRequestId::generate(),
+            )
+            .is_ok()
+    };
+    // Ordinary text, including other scripts and joined emoji in the free text.
+    assert!(request("flow:attack-h1:s1", "€12,50", "un clip, une fois"));
+    assert!(request("обложка-1", "up to $3", "👩\u{200d}💻 \u{645}\u{6cc}\u{200c}\u{634}\u{648}\u{62f}\nline two"));
+    // Names that need joiners or variation marks, and spaces inside a number.
+    assert!(request("\u{645}\u{6cc}\u{200c}\u{634}\u{648}\u{62f}", "1\u{a0}000 \u{20ac}", "one clip"));
+    assert!(request("\u{2764}\u{fe0f}\u{200d}\u{1f525}-shot", "$1", "one clip"));
+    assert!(!request("s1", "$1          $900", "one clip"), "a gap pushes the cost out of view");
+    for bad in [
+        "a\u{ad}b", "a\u{34f}b", "a\u{2800}b", "a\u{3164}b", "a\u{fe01}b", "a\u{200d}b",
+        "\u{645}\u{200c}\u{200c}\u{645}", "a\u{e0101}b",
+        "a\nb", "a\tb", "a\0b", "a\u{1b}[2Kb", "a\u{200b}b", "a\u{202e}b", "a\u{2066}b",
+        "a\u{feff}b", "a\u{e0041}b", "a\u{85}b",
+    ] {
+        assert!(!request(bad, "$1", "one clip"), "target {bad:?}");
+        assert!(!request("s1", bad, "one clip"), "cost {bad:?}");
+    }
+    assert!(!request("s1", "$1", "one clip \u{202e}001$ ylno"));
+    assert!(!request("s1", " ", "one clip"), "spend without a cost");
+}

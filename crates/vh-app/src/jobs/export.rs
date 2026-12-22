@@ -75,6 +75,11 @@ impl JobQueue {
         }
     }
 
+    #[cfg(test)]
+    pub fn exports_running(&self) -> bool {
+        self.exports.iter().any(|(_, worker)| !worker.is_finished())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_timeline_export(
         &mut self,

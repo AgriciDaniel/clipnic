@@ -30,12 +30,41 @@ use vh_vault::StudioVault;
 /// Serializes tests that temporarily adjust process environment variables (`HOME`, `PATH`, etc.).
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+/// Set in a process that runs a single test.
+const ALONE: &str = "CLIPNIC_TEST_ALONE";
+
+/// Runs the named test of this file in a process of its own. Returns false in that process, where
+/// the test goes on, and true in the first one, where it is done.
+fn ran_alone(test: &str) -> bool {
+    if std::env::var_os(ALONE).is_some() {
+        return false;
+    }
+    let out = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", &format!("settings_attack::{test}")])
+        .env(ALONE, "1")
+        .output()
+        .expect("run the test in its own process");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{test}:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
 struct EnvGuard {
     saved: Vec<(String, Option<OsString>)>,
 }
 
 impl EnvGuard {
+    /// The environment belongs to the whole process, and so to every test running in it: a media
+    /// test that starts `ffmpeg` while `PATH` holds a fake one fails or waits for a minute.
     fn new() -> Self {
+        assert!(
+            std::env::var_os(ALONE).is_some(),
+            "call `ran_alone` first: only a process with one test may change its environment"
+        );
         Self { saved: Vec::new() }
     }
 
@@ -217,6 +246,9 @@ fn read_clipboard_text(win: &mut gpui::VisualTestContext) -> Option<String> {
 fn attack_copy_dry_run_command_fails_outside_repo_because_vault_flag_missing(
     cx: &mut gpui::TestAppContext,
 ) {
+    if ran_alone("attack_copy_dry_run_command_fails_outside_repo_because_vault_flag_missing") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -652,6 +684,9 @@ where
 #[cfg(unix)]
 #[test]
 fn attack_hanging_ffmpeg_blocks_media_doctor_without_timeout() {
+    if ran_alone("attack_hanging_ffmpeg_blocks_media_doctor_without_timeout") {
+        return;
+    }
     run_hanging_ffmpeg_probe_check("vh_media::doctor", || {
         let _ = vh_media::doctor(&GuardConfig::default());
     });
@@ -660,6 +695,9 @@ fn attack_hanging_ffmpeg_blocks_media_doctor_without_timeout() {
 #[cfg(unix)]
 #[test]
 fn attack_hanging_ffmpeg_blocks_nvenc_probe_without_timeout() {
+    if ran_alone("attack_hanging_ffmpeg_blocks_nvenc_probe_without_timeout") {
+        return;
+    }
     run_hanging_ffmpeg_probe_check("vh_edl::nvenc_available", || {
         let _ = vh_edl::nvenc_available();
     });
@@ -670,6 +708,9 @@ fn attack_hanging_ffmpeg_blocks_nvenc_probe_without_timeout() {
 fn attack_install_studio_skill_concurrent_clicks_spawn_racing_processes(
     cx: &mut gpui::TestAppContext,
 ) {
+    if ran_alone("attack_install_studio_skill_concurrent_clicks_spawn_racing_processes") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -849,6 +890,9 @@ fn attack_doctor_recheck_returns_stale_vault_health_after_vault_repaired(
 #[cfg(unix)]
 #[test]
 fn attack_doctor_mcp_servers_ignores_path_and_falsely_reports_missing() {
+    if ran_alone("attack_doctor_mcp_servers_ignores_path_and_falsely_reports_missing") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -888,6 +932,9 @@ fn attack_doctor_mcp_servers_ignores_path_and_falsely_reports_missing() {
 #[cfg(unix)]
 #[test]
 fn attack_doctor_nvidia_polish_reports_ready_without_gpu() {
+    if ran_alone("attack_doctor_nvidia_polish_reports_ready_without_gpu") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -936,6 +983,9 @@ fn attack_doctor_nvidia_polish_reports_ready_without_gpu() {
 #[cfg(unix)]
 #[test]
 fn attack_doctor_captions_detail_contradicts_missing_badge() {
+    if ran_alone("attack_doctor_captions_detail_contradicts_missing_badge") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1041,6 +1091,9 @@ fn attack_doctor_huashu_nuwa_darwin_report_ready_on_broken_nonexec_venv() {
 #[cfg(unix)]
 #[test]
 fn attack_doctor_fframes_reports_ready_without_cargo_fframes() {
+    if ran_alone("attack_doctor_fframes_reports_ready_without_cargo_fframes") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1066,6 +1119,9 @@ fn attack_doctor_fframes_reports_ready_without_cargo_fframes() {
 fn attack_engine_installed_reports_ready_for_non_executable_file() {
     use std::os::unix::fs::PermissionsExt as _;
 
+    if ran_alone("attack_engine_installed_reports_ready_for_non_executable_file") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1438,6 +1494,9 @@ fn held_settings_renders_cleanly_at_1600x1000_and_1000x700_in_both_themes(
 fn held_mcp_copy_buttons_produce_valid_json_toml_and_working_stdio_verify(
     cx: &mut gpui::TestAppContext,
 ) {
+    if ran_alone("held_mcp_copy_buttons_produce_valid_json_toml_and_working_stdio_verify") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1711,6 +1770,9 @@ fn held_install_studio_skill_fails_cleanly_when_vh_missing_or_nonzero(
 #[cfg(unix)]
 #[test]
 fn held_doctor_and_defaults_never_leak_secret_values() {
+    if ran_alone("held_doctor_and_defaults_never_leak_secret_values") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1793,6 +1855,9 @@ fn held_doctor_recheck_blocks_overlapping_full_doctor_runs(cx: &mut gpui::TestAp
 #[cfg(unix)]
 #[test]
 fn held_unset_home_does_not_crash_doctor() {
+    if ran_alone("held_unset_home_does_not_crash_doctor") {
+        return;
+    }
     let _guard_lock = ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

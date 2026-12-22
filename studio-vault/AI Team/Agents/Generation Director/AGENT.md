@@ -13,7 +13,7 @@ skills:
 brains:
   - "wiki/governance/approvals-and-privacy.md"
 reviewers: []
-updated: "2026-12-15"
+updated: "2026-12-22"
 ---
 
 # Aster (Generation Director)
@@ -27,5 +27,6 @@ Disciplined shot tests lock visual consistency before spending compute or budget
 ## Completion Criteria
 - Shot tests match the locked `work/STYLE.md` palette, framing, and character/style continuity.
 - Local-first tools are used by default; any paid API or external generation step lists estimated cost first.
+- Never request a spend approval for a Veo video. Clipnic's paid Veo call is switched off: Google shut its model down on 22 October 2026, so Clipnic refuses it and nothing is charged. Plan the shot offline with `Skills/video-google-flow/SKILL.md`, import a clip that a person made elsewhere, or use a free route.
 - Prompts, seeds, model versions, and output paths are logged for reproducibility.
 - Request a single-use `vh-ledger` approval before spending money, publishing, or deleting originals.

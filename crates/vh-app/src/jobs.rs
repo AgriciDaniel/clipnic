@@ -2584,6 +2584,11 @@ impl JobQueue {
         }
     }
 
+    #[cfg(test)]
+    pub fn filmstrips_running(&self) -> bool {
+        self.strips.lock().unwrap().workers > 0
+    }
+
     /// Reads `work/production.json` through `vh-produce` off the UI thread. A file that does
     /// not parse counts as no production.
     pub fn spawn_read_production(&self, slug: ProjectSlug, project_dir: PathBuf) {

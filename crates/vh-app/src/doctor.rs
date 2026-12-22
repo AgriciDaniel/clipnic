@@ -9,6 +9,7 @@ use vh_codefilm::{
     HuashuMotionDoctorReport, NuwaAdapter, NuwaDoctorReport,
 };
 use vh_core::EngineKind;
+use vh_core::paid_video::VEO_SHUT_DOWN;
 use vh_herdr::HerdrDetection;
 use vh_media::MediaDoctorReport;
 use vh_runtime::engine_installed;
@@ -471,14 +472,23 @@ pub fn collect_studio_doctor(
             detail: captions_detail,
         },
         PillarCheck {
-            name: "Google Flow Studio (Offline + Official Veo API)".to_owned(),
-            links: FLOW_LINKS,
+            name: if VEO_SHUT_DOWN.is_some() {
+                "Google Flow Studio (Offline)"
+            } else {
+                "Google Flow Studio (Offline + Official Veo API)"
+            }
+            .to_owned(),
+            // Without a model, the link to the paid API leads nowhere useful.
+            links: if VEO_SHUT_DOWN.is_some() { &FLOW_LINKS[..1] } else { FLOW_LINKS },
             ok: flow.offline_scripts_ready,
             checking: false,
             detail: format!(
-                "Offline scripts: {} \u{00b7} Veo API key: {}",
+                "Offline scripts: {} \u{00b7} {}",
                 yes_no(flow.offline_scripts_ready),
-                yes_no(flow.gemini_api_key_present),
+                VEO_SHUT_DOWN.map_or_else(
+                    || format!("Veo API key: {}", yes_no(flow.gemini_api_key_present)),
+                    |date| format!("Paid Veo: off, shut down by Google on {date}"),
+                ),
             ),
         },
         PillarCheck {
@@ -727,10 +737,8 @@ mod tests {
             ),
             (
                 "Google Flow",
-                &[
-                    "https://flow.google.com/",
-                    "https://aistudio.google.com/docs/video",
-                ],
+                // Without the paid API while its model is shut down.
+                &["https://flow.google.com/"],
             ),
             ("Brainstein", &[]),
             ("MCP", &[]),
@@ -746,6 +754,47 @@ mod tests {
             assert!(actual.iter().all(|url| url.starts_with("https://")));
             assert_eq!(actual, *urls, "{name}");
         }
+    }
+
+    #[test]
+    fn the_doctor_does_not_report_a_paid_veo_api_that_is_shut_down() {
+        let Some(date) = VEO_SHUT_DOWN else {
+            return;
+        };
+        // Everything is in place, a key included.
+        let flow = FlowDoctorReport {
+            offline_scripts_ready: true,
+            gemini_api_key_present: true,
+            browser_automation_disabled: true,
+            notes: Vec::new(),
+        };
+        let snapshot = collect_studio_doctor(
+            &StudioVault::new(PathBuf::from("studio-vault")),
+            &sample_media(),
+            &sample_engine_report(VideoEngineKind::FFrames),
+            &sample_engine_report(VideoEngineKind::Remotion21st),
+            None,
+            0,
+            &HerdrDetection {
+                available: false,
+                version: None,
+                workspace: "clipnic".to_owned(),
+                binary_path: None,
+                socket_path: None,
+            },
+            &flow,
+            &sample_ready_huashu(),
+        );
+        let row = snapshot
+            .pillars
+            .iter()
+            .find(|row| row.name.starts_with("Google Flow"))
+            .expect("a Google Flow row");
+        assert!(row.ok, "offline planning works");
+        let shown = format!("{} {}", row.name, row.detail);
+        assert!(!shown.contains("Veo API"), "{shown}");
+        assert!(row.detail.ends_with(&format!("Paid Veo: off, shut down by Google on {date}")), "{shown}");
+        assert!(row.links.iter().all(|link| link.label != "Veo API"));
     }
 
     #[test]

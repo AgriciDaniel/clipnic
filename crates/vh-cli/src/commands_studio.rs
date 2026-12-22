@@ -569,8 +569,9 @@ pub enum ApprovalAction {
         action_class: String,
         #[arg(long)]
         target: String,
-        #[arg(long, default_value = "$0")]
-        cost_ceiling: String,
+        /// Highest cost, as the person should read it. Required for spend.
+        #[arg(long)]
+        cost_ceiling: Option<String>,
         #[arg(long)]
         blast_radius: String,
         #[arg(long)]
@@ -2433,7 +2434,14 @@ pub fn handle_approval(vault: &StudioVault, action: ApprovalAction) -> Result<()
         } => {
             let slug = ProjectSlug::parse(&slug)?;
             let cls = ActionClass::parse(&action_class).context("invalid action_class")?;
-            let action_hash = vh_core::action_hash_for(cls, &slug, &target);
+            // An empty cost is refused for spend by the ledger; other classes cost nothing.
+            let default_cost = if cls == ActionClass::Spend { "" } else { "$0" };
+            let cost_ceiling = cost_ceiling.unwrap_or_else(|| default_cost.to_owned());
+            let project_dir = vault.project_dir(&slug);
+            if let Some(why) = vh_codefilm::flow_spend_is_off(&project_dir, cls, &slug, &target) {
+                anyhow::bail!("{why}");
+            }
+            let action_hash = vh_codefilm::approval_action_hash(&project_dir, cls, &slug, &target);
             let mut ledger = Ledger::open(&vault.ledger_path())?;
             let apr = ledger.request_approval(
                 &slug,

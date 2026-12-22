@@ -2,7 +2,7 @@
 type: "note"
 title: "Laya Calibrated System-1 Decision Engine"
 created: "2026-12-14"
-updated: "2026-12-14"
+updated: "2026-12-22"
 status: "active"
 confidence: "evidence-based"
 tags: ["governance", "laya", "calibration", "security", "src-27"]
@@ -46,7 +46,7 @@ tags: ["governance", "laya", "calibration", "security", "src-27"]
 Laya never auto-approves any privileged, billable, external, or destructive action, even at `p = 0.999`. The following operations always halt for explicit human approval (`[[wiki/governance/approvals-and-privacy]]`):
 - `HumanAccepted` editorial or export gates
 - Publishing, uploading, or pushing to external platforms or git remotes
-- Paid API spend (Google Flow, Veo, Pexels, or any metered provider)
+- Paid API spend (any metered provider; the paid Veo call is switched off)
 - Credential access, key rotation, or secret injection
 - External network calls outside sanctioned offline workflows
 - Destructive deletes or overwrites of source media and project archives

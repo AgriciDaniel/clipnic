@@ -1162,7 +1162,7 @@ pub fn public_tool_definitions() -> Vec<Value> {
                         "enum": ["spend", "cloud-upload", "publish", "external-message", "destructive-delete", "git-push", "run-code"]
                     },
                     "target": { "type": "string", "minLength": 1, "maxLength": 300 },
-                    "cost_ceiling": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "cost_ceiling": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Highest cost, as the person should read it. Required for action_class spend." },
                     "blast_radius": { "type": "string", "minLength": 1, "maxLength": 500 },
                     "rollback_plan": { "type": "string", "minLength": 1, "maxLength": 500 },
                     "ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
@@ -1692,7 +1692,7 @@ fn tool_studio_route_capability(args: &Map<String, Value>, state: &McpServerStat
         }
     };
 
-    let recommended = routes.first().cloned();
+    let recommended = routes.iter().find(|r| r.is_available()).cloned();
     let mut related_nodes = Vec::new();
     if let Some(ref top) = recommended
         && let Ok(graph) = LinkGraph::build(state.vault.root())
@@ -7006,10 +7006,20 @@ fn tool_studio_approval(args: &Map<String, Value>, state: &McpServerState) -> Va
                 }));
             }
 
-            let cost_ceiling = args
-                .get("cost_ceiling")
-                .and_then(Value::as_str)
-                .unwrap_or("$0");
+            let project_dir = state.vault.project_dir(&slug);
+            if let Some(reason) =
+                vh_codefilm::flow_spend_is_off(&project_dir, action_class, &slug, target)
+            {
+                return tool_err(&json!({ "error": "paid_video_switched_off", "reason": reason }));
+            }
+            let stated_cost = args.get("cost_ceiling").and_then(Value::as_str);
+            if action_class == ActionClass::Spend && stated_cost.is_none() {
+                return tool_err(&json!({
+                    "error": "missing_cost_ceiling",
+                    "reason": vh_ledger::COST_REQUIRED,
+                }));
+            }
+            let cost_ceiling = stated_cost.unwrap_or("$0");
             let blast_radius = args
                 .get("blast_radius")
                 .and_then(Value::as_str)
@@ -7027,8 +7037,9 @@ fn tool_studio_approval(args: &Map<String, Value>, state: &McpServerState) -> Va
             let Ok(mut ledger) = Ledger::open(&state.vault.ledger_path()) else {
                 return tool_err(&json!({ "error": "ledger_unavailable" }));
             };
-            let action_hash = vh_core::action_hash_for(action_class, &slug, target);
-            let Ok(apr) = ledger.request_approval(
+            let action_hash =
+                vh_codefilm::approval_action_hash(&project_dir, action_class, &slug, target);
+            let apr = match ledger.request_approval(
                 &slug,
                 action_class,
                 action_hash,
@@ -7038,8 +7049,14 @@ fn tool_studio_approval(args: &Map<String, Value>, state: &McpServerState) -> Va
                 rollback_plan,
                 ttl_seconds,
                 &ClientRequestId::generate(),
-            ) else {
-                return tool_err(&json!({ "error": "approval_request_failed" }));
+            ) {
+                Ok(apr) => apr,
+                Err(LedgerError::PolicyDenied { reason, .. }) => {
+                    return tool_err(
+                        &json!({ "error": "approval_request_failed", "reason": reason }),
+                    );
+                }
+                Err(_) => return tool_err(&json!({ "error": "approval_request_failed" })),
             };
 
             // Refresh an open Clipnic window so the person sees the new request.

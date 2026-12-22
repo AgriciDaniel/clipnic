@@ -187,6 +187,8 @@ fn waiting(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> Div {
     {
         body = body
             .child(format!("{} · {}", a.action_class.as_str(), a.target))
+            .children(reports::asks_again_line(a, app, p))
+            .children(reports::spend_subject(a, app, p))
             .child(div().text_color(p.text_secondary).child(format!(
                 "{} · {} · {}",
                 a.cost_ceiling,

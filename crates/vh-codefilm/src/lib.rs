@@ -9,6 +9,7 @@ pub mod hybrid_director;
 pub mod motion_kit;
 pub mod nuwa_darwin;
 pub mod remotion_21st;
+pub mod paid_jobs;
 pub mod router;
 pub mod sandbox;
 pub mod sculta;
@@ -18,9 +19,12 @@ pub use contact_sheet::{ContactSheetArtifact, generate_contact_sheet};
 pub use fframes::{FFramesAdapter, FFramesBackendConfig, FFramesPreset};
 pub use flow::{
     FlowDoctorReport, FlowProjectManifest, FlowShotMode, FlowShotPacket, FlowValidationReport,
-    PaidApiApprovalProof, VeoGenerationOutcome, flow_doctor, generate_veo_official_api,
+    PaidApiApprovalProof, approval_action_hash, check_before_paying,
+    check_model_in_service, flow_doctor, flow_spend_is_off,
+    flow_shot_action_hash, can_be_paid_for, flow_shot_for_target, generate_veo_official_api,
     import_flow_clip, init_flow_manifest, validate_flow_manifest,
 };
+pub use paid_jobs::{PaidJob, PaidJobState, PaidJobs, VeoFetch, fetch_paid_video, read_paid_jobs};
 pub use forensics::{
     AudioCadenceSummary, ReaVideoAdapter, ReaVideoDoctorReport, ShotForensicSegment,
     VideoForensicsReport, build_shot_segments, fence_untrusted_text, parse_audio_cadence,
@@ -383,8 +387,10 @@ mod tests {
             approved: false,
         };
         let dest = ConfinedPath::new(tmp.path(), Path::new("out.mp4")).expect("dest");
-        let err = generate_veo_official_api(&unapproved, &manifest.shots[0], &dest)
-            .expect_err("must fail closed");
+        let hash = vh_core::ArtifactHash::of_slice(b"");
+        let err =
+            generate_veo_official_api(&unapproved, &manifest.shots[0], tmp.path(), hash, &dest)
+                .expect_err("must fail closed");
         assert!(matches!(err, CodeFilmError::SandboxRejected(_)));
     }
 

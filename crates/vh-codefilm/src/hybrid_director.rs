@@ -385,7 +385,7 @@ pub fn compile_shot_direction(shot: &StoryboardShot) -> ShotDirectionPlan {
         "2. Real app UI capture via Playwright or Spectacle ($0).".to_owned(),
         "3. Directed agy Google AI Ultra hero plate + 2.5D Ken Burns / Huashu depth ($0).".to_owned(),
         "4. Tier 0 open-archive media (Wikimedia, Archive.org, NASA) with attribution ($0).".to_owned(),
-        "5. Google Flow Veo 3.1 paid API ONLY when physical motion is essential and AFTER a single-use vh-ledger spend approval.".to_owned(),
+        format!("5. {}", vh_core::paid_video::generated_motion_step()),
     ];
 
     let (prompt_or_recipe, execution_steps) = match shot.engine {
@@ -404,7 +404,7 @@ pub fn compile_shot_direction(shot: &StoryboardShot) -> ShotDirectionPlan {
             let steps = vec![
                 format!("Prefer $0 real footage or real UI capture ({carrier_ref}) first."),
                 "If generating a cinema hero plate, use agy ($0) with the exact optics prompt block and animate via subtle 2.5D Ken Burns on V1.".to_owned(),
-                "Escalate to Google Flow Veo 3.1 only behind an approved single-use spend gate (`clipnic flow` + `clipnic approval`).".to_owned(),
+                vh_core::paid_video::generated_motion_step(),
                 format!("Deliver shot clip ({dur_sec:.2}s) to work/shots/{}.mp4 and inspect via 3x2 contact sheet.", shot.shot_id),
             ];
             (prompt, steps)
@@ -1858,6 +1858,13 @@ mod tests {
         assert!(plans[0].prompt_or_recipe.contains("50mm"));
         assert!(plans[0].prompt_or_recipe.contains("f/1.4"));
         assert_eq!(plans[0].cost_fallback_ladder.len(), 5);
+        if let Some(date) = vh_core::paid_video::VEO_SHUT_DOWN {
+            let plan = serde_json::to_string(&(&sb, &plans)).expect("plan as text");
+            assert!(plan.contains(date) && plan.contains("offline for Google Flow"));
+            for offer in ["paid API", "spend gate", "spend approval", "approval-gated"] {
+                assert!(!plan.contains(offer), "a plan sends work to the paid call: {offer}");
+            }
+        }
 
         // Beat 2: Remotion + 21st.dev with Huashu Motion V2 alpha overlay
         assert!(plans[1].prompt_or_recipe.contains("21st.dev"));

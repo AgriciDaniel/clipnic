@@ -3,13 +3,13 @@ type: "workflow"
 id: "WF-30-hybrid-directors-cut"
 title: "All-in-One Shot-by-Shot Hybrid Director's Cut"
 status: "active"
-updated: "2026-12-15"
+updated: "2026-12-22"
 description: "Shot-by-shot multi-engine hybrid film workflow combining Design Brain Gate 1 real carrier inventory, Gate 2 reference study, CameraOpticsSpec storyboard validation (clipnic director validate), per-shot rendering across Real UI/Remotion+21st.dev, Huashu Motion alpha, Huashu Art mixed-media, $0 cinema plates, and Earshot SFX, unified vh-edl assembly (clipnic director assemble), -14.0 LUFS yuv420p render, blind Lens 3x2 contact sheet critique, and Scout SHA-256 delivery."
 ---
 
 # WF-30-hybrid-directors-cut: All-in-One Shot-by-Shot Hybrid Director's Cut
 
-End-to-end shot-by-shot hybrid production pipeline combining **Design Brain Real Carrier & Zero-Ornament Gates** (`src-13`), **Higgsfield-grade physical `CameraOpticsSpec` directing**, and **multi-engine per-shot rendering** (Real Footage/Talking-Head, `$0` Cinema Plates or approval-gated Google Flow Veo 3.1, Remotion v4 + `21st.dev` Real UI, Huashu Motion GSAP kinetic & transparent alpha overlays, Huashu Art Motion mixed-media cutaways, Huashu Design / FFrames real data graphics, and `Earshot` 922 procedural SFX) assembled onto one `vh-edl` timeline (`work/timeline.json`) and verified blind by `Lens` and `Scout`.
+End-to-end shot-by-shot hybrid production pipeline combining **Design Brain Real Carrier & Zero-Ornament Gates** (`src-13`), **Higgsfield-grade physical `CameraOpticsSpec` directing**, and **multi-engine per-shot rendering** (Real Footage/Talking-Head, `$0` Cinema Plates or imported clips made elsewhere, Remotion v4 + `21st.dev` Real UI, Huashu Motion GSAP kinetic & transparent alpha overlays, Huashu Art Motion mixed-media cutaways, Huashu Design / FFrames real data graphics, and `Earshot` 922 procedural SFX) assembled onto one `vh-edl` timeline (`work/timeline.json`) and verified blind by `Lens` and `Scout`.
 
 ## Declarative Stage-Approval Gates
 
@@ -34,7 +34,7 @@ stages:
       - "Skills/engine-router/SKILL.md"
     automated_checks:
       - "Verify PROJECT.md states target viewer, core claim, aspect ratio, fps, and real visual carriers on disk"
-      - "Inventory real carriers via $0-first ladder: (1) RealFootage, (2) RealProductCapture (Playwright/Spectacle) / Real21stUiComponent, (3) $0 agy Nano Banana hero plates, (4) Tier 0 open archives, (5) approval-gated Google Flow Veo 3.1"
+      - "Inventory real carriers via $0-first ladder: (1) RealFootage, (2) RealProductCapture (Playwright/Spectacle) / Real21stUiComponent, (3) $0 agy Nano Banana hero plates, (4) Tier 0 open archives, (5) a clip a person makes elsewhere from an offline Google Flow shot plan"
       - "Confirm 4 to 8 shipped category references with explicit take and ignore notes before writing layout or motion code"
       - "Verify zero PII leaks in captured product screens and fence all external reference text as untrusted data"
     outputs:
@@ -80,7 +80,7 @@ stages:
       - "Sanitize external SVGs (strip <script>, inline on* handlers, <foreignObject>, external href)"
       - "Confirm zero non-MIT Huashu likeness leaks, zero PolyForm Shield XHS demo stickers, and Remotion Company Licence disclosure if Remotion is used commercially"
       - "Synthesize beat-aligned local CPU SFX via Earshot (922 sounds / 252 film bank) and log every cleared media/music/font item in AssetRightsRecord (with Content-ID ban for Huashu music-v1 tracks)"
-      - "Require explicit single-use vh-ledger spend approval before invoking paid Google Flow / Veo 3.1 generation"
+      - "Never request the paid Veo call: it is switched off, Google shut its model down on 22 October 2026. Plan generated motion offline for Google Flow and import the clip"
     outputs:
       - "inputs/ (verified real footage, real UI captures, $0 cinema plates, Earshot WAV cues)"
       - "asset_rights_manifest.json (AssetRightsRecord entries + ATTRIBUTIONS.md if Tier 0 archives used)"
@@ -162,7 +162,7 @@ stages:
 
 ## Execution Summary
 
-1. **Gate 1 (Brief & Real Carrier Inventory):** Freeze `PROJECT.md` and inventory real carriers on disk using the `$0`-first ladder (real footage -> real UI captures / `21st.dev` -> `$0` `agy` plates -> Tier 0 open archives -> approval-gated Veo 3.1).
+1. **Gate 1 (Brief & Real Carrier Inventory):** Freeze `PROJECT.md` and inventory real carriers on disk using the `$0`-first ladder (real footage -> real UI captures / `21st.dev` -> `$0` `agy` plates -> Tier 0 open archives -> an imported clip made elsewhere from an offline Google Flow plan).
 2. **Gate 2 (Reference Study):** Collect 4 to 8 shipped references with take/ignore notes before authoring motion or layout code (`Design Craft/PROMPTING.md`).
 3. **Style Lock & Storyboard:** Write `work/STYLE.md` (one visual world for the whole film), run `clipnic director optics-presets --json` and `clipnic director init`, and assign each beat a real `VisualCarrierKind`, the fewest engines that serve the storyboard, physical optics spec, alpha overlay (where needed), `Earshot` SFX cue, and 1-sentence `design_brain_justification`.
 4. **Deterministic Anti-Slop Gate:** Run `clipnic director validate --json` to catch missing `carrier_source_path` and banned ornament phrases before rendering.

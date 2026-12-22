@@ -24,6 +24,7 @@ use vh_codefilm::{
     ProductionIntent, ReaVideoAdapter, ReaVideoDoctorReport, StylePack,
     TWENTY_FIRST_VIDEO_CATEGORIES, editorial_style_packs, flow_doctor,
 };
+use vh_core::paid_video::{VEO_SHUT_DOWN, why_off};
 use vh_core::{AgentId, VideoEngineKind};
 use vh_runtime::{DecisionAuthority, LayaDecisionEngine, LayaDoctorReport};
 
@@ -49,6 +50,14 @@ struct MotionEnginesViewCache {
     probe_started: bool,
     probe_in_flight: bool,
     snapshot: SpecializedDoctorSnapshot,
+}
+
+/// What the Google Flow card offers.
+fn flow_card_text() -> String {
+    format!(
+        "Shot packet manifests, boundary-frame continuity bundles, and import of clips made elsewhere. {}",
+        why_off().unwrap_or_else(|| "Paid video calls need your approval.".to_owned())
+    )
 }
 
 fn engine_cache() -> &'static Mutex<MotionEnginesViewCache> {
@@ -1446,9 +1455,7 @@ fn render_specialized_utility_grid(
                                         .text_size(px(12.0))
                                         .line_height(px(17.5))
                                         .text_color(p.text_secondary)
-                                        .child(
-                                            "Shot packet manifests, boundary-frame continuity bundles, and fail-closed paid API approval gates for cinematic Veo B-roll.",
-                                        ),
+                                        .child(flow_card_text()),
                                 )
                                 .child(
                                     div()
@@ -1461,7 +1468,11 @@ fn render_specialized_utility_grid(
                                             p,
                                         ))
                                         .child(quiet_dot_badge(
-                                            "Paid API Approval Gate",
+                                            if VEO_SHUT_DOWN.is_some() {
+                                                "Paid Video Switched Off"
+                                            } else {
+                                                "Paid API Approval Gate"
+                                            },
                                             p.dot_amber,
                                             p,
                                         )),
@@ -2248,6 +2259,14 @@ fn render_video_categories(p: Palette, cx: &mut Context<StudioApp>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn the_flow_card_says_when_paid_video_is_off() {
+        if let Some(date) = VEO_SHUT_DOWN {
+            let text = flow_card_text();
+            assert!(text.contains(date) && !text.contains("approval"), "{text}");
+        }
+    }
 
     #[::core::prelude::v1::test]
     fn style_pack_profiles_huashu_pairings_and_hex_color_parser_align() {

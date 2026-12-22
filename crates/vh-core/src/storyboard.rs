@@ -780,7 +780,10 @@ impl HybridStoryboard {
             default_cinema_cost_mode: DEFAULT_CINEMA_COST_MODE.to_owned(),
             reference_study_notes: vec![
                 "Gate 2 study: lock physical lens, lighting world, and pacing against 4 to 8 real craft references before rendering.".to_owned(),
-                "Cost policy: real footage and real UI captures first, $0 agy hero plates with 2.5D Ken Burns second, approval-gated Veo 3.1 only when physical motion is essential.".to_owned(),
+                format!(
+                    "Cost policy: real footage and real UI captures first, $0 agy hero plates with 2.5D Ken Burns second. {}",
+                    crate::paid_video::generated_motion_step()
+                ),
             ],
             shots: vec![
                 StoryboardShot {

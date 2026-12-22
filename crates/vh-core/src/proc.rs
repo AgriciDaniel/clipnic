@@ -214,11 +214,35 @@ fn remove_cgroup_dir_bounded(dir: &Path) {
         return;
     }
     for _ in 0..80 {
-        match std::fs::remove_dir(dir) {
+        match remove_cgroup_tree(dir) {
             Ok(()) => return,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
         }
+    }
+}
+
+/// Removes an empty worker cgroup and the ones inside it. A worker that starts workers of its own
+/// has them there, and killing it kills the guards that would have removed them.
+#[cfg(target_os = "linux")]
+fn remove_cgroup_tree(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) && is_valid_worker_cgroup_path(&entry.path())
+        {
+            let _ = remove_cgroup_tree(&entry.path());
+        }
+    }
+    std::fs::remove_dir(dir)
+}
+
+/// Removes a worker's record, unless its cgroup is still there: then the record is all the next
+/// start has to find it by.
+#[cfg(target_os = "linux")]
+fn forget_worker(record: Option<&Path>, cgroup: Option<&Path>) {
+    if let Some(record) = record
+        && !cgroup.is_some_and(Path::is_dir)
+    {
+        let _ = std::fs::remove_file(record);
     }
 }
 
@@ -358,7 +382,8 @@ fn write_worker_record(
 
 /// Find and terminate any leftover workers (including `setsid`/`setpgid` escapees) recorded
 /// under `registry_dir` whose owning app process is no longer alive. Returns the number of
-/// stale worker records whose surviving processes were killed.
+/// stale worker records whose surviving processes were killed. A record whose cgroup could not be
+/// removed stays for the next sweep.
 pub fn sweep_stale_workers(registry_dir: &Path) -> usize {
     #[cfg(not(target_os = "linux"))]
     {
@@ -462,7 +487,8 @@ pub fn sweep_stale_workers(registry_dir: &Path) -> usize {
             if killed_any {
                 killed_workers += 1;
             }
-            let _ = std::fs::remove_file(&path);
+            let ours = cgroup.filter(|c| is_valid_worker_cgroup_path(c));
+            forget_worker(Some(&path), ours.as_deref());
         }
         killed_workers
     }
@@ -781,13 +807,13 @@ impl Drop for WorkerGroup {
                     let _ = guard.wait();
                 }
             }
-            if let Some(record) = self.record_path.take() {
-                let _ = std::fs::remove_file(record);
-            }
+            forget_worker(self.record_path.as_deref(), self.cgroup_dir.as_deref());
         }
     }
 }
 
+// The record goes last and only with the cgroup, as in `forget_worker`. Cgroups of workers that the
+// worker started go first, two levels deep; anything deeper is left to the next start.
 #[cfg(target_os = "linux")]
 const GUARD_CGROUP_SCRIPT: &str = "\
 printf x; \
@@ -795,11 +821,12 @@ if ! read -r _; then \
   printf 1 > \"$1/cgroup.kill\" 2>/dev/null; \
   i=0; \
   while [ \"$i\" -lt 100 ]; do \
+    /bin/rmdir \"$1\"/vh-w-*/vh-w-* \"$1\"/vh-w-* 2>/dev/null; \
     /bin/rmdir \"$1\" 2>/dev/null && break; \
     /bin/sleep 0.01; \
     i=$((i + 1)); \
   done; \
-  [ -n \"$2\" ] && /bin/rm -f \"$2\" 2>/dev/null; \
+  [ -n \"$2\" ] && [ ! -d \"$1\" ] && /bin/rm -f \"$2\" 2>/dev/null; \
 fi";
 
 #[cfg(target_os = "linux")]
@@ -997,9 +1024,7 @@ pub fn spawn_worker_with_registry(
                         let _ = kill_cgroup_dir(cgrp);
                         remove_cgroup_dir_bounded(cgrp);
                     }
-                    if let Some(ref rec) = record_path {
-                        let _ = std::fs::remove_file(rec);
-                    }
+                    forget_worker(record_path.as_deref(), cgroup_dir.as_deref());
                     Err(err)
                 }
             }
@@ -1032,9 +1057,7 @@ pub fn spawn_worker_with_registry(
                     let _ = kill_cgroup_dir(cgrp);
                     remove_cgroup_dir_bounded(cgrp);
                 }
-                if let Some(ref rec) = record_path {
-                    let _ = std::fs::remove_file(rec);
-                }
+                forget_worker(record_path.as_deref(), cgroup_dir.as_deref());
                 Err(std::io::Error::other("worker gate failed to attach guard"))
             }
             (Ok(mut child), Err(guard_err)) => {
@@ -1044,9 +1067,7 @@ pub fn spawn_worker_with_registry(
                     let _ = kill_cgroup_dir(cgrp);
                     remove_cgroup_dir_bounded(cgrp);
                 }
-                if let Some(ref rec) = record_path {
-                    let _ = std::fs::remove_file(rec);
-                }
+                forget_worker(record_path.as_deref(), cgroup_dir.as_deref());
                 Err(guard_err)
             }
             (Err(child_err), Ok(Some(group))) => {
@@ -1058,9 +1079,7 @@ pub fn spawn_worker_with_registry(
                     let _ = kill_cgroup_dir(cgrp);
                     remove_cgroup_dir_bounded(cgrp);
                 }
-                if let Some(ref rec) = record_path {
-                    let _ = std::fs::remove_file(rec);
-                }
+                forget_worker(record_path.as_deref(), cgroup_dir.as_deref());
                 Err(child_err)
             }
             (Err(_), Err(guard_err)) => {
@@ -1068,9 +1087,7 @@ pub fn spawn_worker_with_registry(
                     let _ = kill_cgroup_dir(cgrp);
                     remove_cgroup_dir_bounded(cgrp);
                 }
-                if let Some(ref rec) = record_path {
-                    let _ = std::fs::remove_file(rec);
-                }
+                forget_worker(record_path.as_deref(), cgroup_dir.as_deref());
                 Err(guard_err)
             }
         }
@@ -1403,6 +1420,16 @@ mod tests {
             .collect()
     }
 
+    /// The process that waits to clean up the given worker cgroup, if it is running.
+    fn guard_of(cgroup: &str) -> Option<u32> {
+        fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
+            let args = fs::read(entry.path().join("cmdline")).ok()?;
+            let mut args = args.split(|b| *b == 0);
+            (args.any(|a| a == b"vh-guard") && args.next() == Some(cgroup.as_bytes()))
+                .then(|| entry.file_name().to_str()?.parse().ok())?
+        })
+    }
+
     struct RemoveCgroupOnDrop(PathBuf);
     impl Drop for RemoveCgroupOnDrop {
         fn drop(&mut self) {
@@ -1442,6 +1469,27 @@ mod tests {
                     !Path::new(&cg).exists(),
                     "vh-w-* cgroup dir remained after normal exit: {cg}"
                 );
+                assert!(read_worker_record_fields(&reg).is_none(), "record left after normal exit");
+
+                // Cgroups of workers inside go too. One that cannot be removed keeps its record,
+                // for the next start to find.
+                for (inside, stays) in [("vh-w-a/vh-w-b/vh-w-c", false), ("busy", true)] {
+                    fs::remove_dir_all(&reg).unwrap();
+                    let (mut child, guard) =
+                        spawn_worker_with_registry(&mut Command::new("/bin/true"), Some(&reg))
+                            .unwrap();
+                    let (cg, _) = read_worker_record_fields(&reg).expect("worker record");
+                    let cg = Path::new(&cg);
+                    fs::create_dir_all(cg.join(inside)).unwrap();
+                    assert!(child.wait().unwrap().success());
+                    drop(guard);
+                    let left = (cg.is_dir(), read_worker_record_fields(&reg).is_some());
+                    assert_eq!(left, (stays, stays), "{inside}: cgroup and record");
+                    if stays {
+                        fs::remove_dir(cg.join(inside)).unwrap();
+                        fs::remove_dir(cg).unwrap();
+                    }
+                }
 
                 // 2. Spawn errors: EACCES, ENOENT binary, ENOENT cwd.
                 let non_exec = work.join("noexec.sh");
@@ -1500,53 +1548,73 @@ mod tests {
             "vh-w-* cgroups leaked after normal exit / error: {after_normal_err:?}"
         );
 
-        // Run owner SIGKILL case inside test_cg.
-        let mut owner = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "proc::tests::no_worker_cgroup_dirs_left_after_normal_exit_error_and_sigkill",
-            ])
-            .env(MODE_ENV, "owner_sigkill")
-            .env(WORK_ENV, work.path())
-            .env("CLIPNIC_TEST_CGROUP_ROOT", &test_cg)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        // Owner SIGKILL, inside test_cg. "busy" stands for a cgroup that cannot be removed yet,
+        // as when its processes are still going away on a busy machine. The others are what a
+        // worker leaves that started workers of its own: the guard clears two levels of them.
+        for (inside, guard_clears, sweep_clears) in [
+            ("", true, true),
+            ("vh-w-a/vh-w-b", true, true),
+            ("vh-w-a/vh-w-b/vh-w-c", false, true),
+            ("busy", false, false),
+        ] {
+            let reg = work.path().join("reg");
+            let _ = fs::remove_dir_all(&reg);
+            let mut owner = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "proc::tests::no_worker_cgroup_dirs_left_after_normal_exit_error_and_sigkill",
+                ])
+                .env(MODE_ENV, "owner_sigkill")
+                .env(WORK_ENV, work.path())
+                .env("CLIPNIC_TEST_CGROUP_ROOT", &test_cg)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            // The guard starts before the worker is let go, so a running worker has one.
+            let worker_cg = loop {
+                if let Some((cg, _)) = read_worker_record_fields(&reg)
+                    && !cg.is_empty()
+                    && guard_of(&cg).is_some()
+                {
+                    break PathBuf::from(cg);
+                }
+                assert!(
+                    owner.try_wait().unwrap().is_none(),
+                    "owner_sigkill ended before it recorded a worker cgroup"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert!(
+                worker_cg.starts_with(&test_cg) && worker_cg.is_dir(),
+                "expected worker cgroup inside test_cg, got {}",
+                worker_cg.display()
+            );
+            fs::create_dir_all(worker_cg.join(inside)).unwrap();
 
-        let reg = work.path().join("reg");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let worker_cg = loop {
-            if let Some((cg, _)) = read_worker_record_fields(&reg)
-                && !cg.is_empty()
-            {
-                break PathBuf::from(cg);
+            owner.kill().unwrap();
+            owner.wait().unwrap();
+            // The guard gives up by itself. The limit is only for one that never does.
+            let limit = Instant::now() + Duration::from_secs(120);
+            while let Some(guard) = guard_of(worker_cg.to_str().unwrap()) {
+                if Instant::now() > limit {
+                    let _ = Command::new("kill").args(["-9", &guard.to_string()]).status();
+                    panic!("{inside}: the guard did not end");
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
-            if Instant::now() >= deadline {
-                let _ = owner.kill();
-                let _ = owner.wait();
-                panic!("owner_sigkill never recorded worker cgroup");
+
+            let left = || (worker_cg.is_dir(), read_worker_record_fields(&reg).is_some());
+            assert_eq!(left(), (!guard_clears, !guard_clears), "{inside}: after the guard");
+            assert_eq!(sweep_stale_workers(&reg), 0);
+            assert_eq!(left(), (!sweep_clears, !sweep_clears), "{inside}: after the next start");
+            if !sweep_clears {
+                fs::remove_dir(worker_cg.join(inside)).unwrap();
+                assert_eq!(sweep_stale_workers(&reg), 0);
+                assert_eq!(left(), (false, false), "{inside}: after the start that finds it empty");
             }
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        assert!(
-            worker_cg.starts_with(&test_cg) && worker_cg.is_dir(),
-            "expected worker cgroup inside test_cg, got {}",
-            worker_cg.display()
-        );
-
-        owner.kill().unwrap();
-        owner.wait().unwrap();
-
-        let clean_deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < clean_deadline && !list_worker_cgroups(&test_cg).is_empty() {
-            std::thread::sleep(Duration::from_millis(10));
+            assert_eq!(list_worker_cgroups(&test_cg), Vec::<String>::new());
         }
-        let after_sigkill = list_worker_cgroups(&test_cg);
-        assert!(
-            after_sigkill.is_empty(),
-            "vh-w-* cgroups leaked after owner SIGKILL: {after_sigkill:?}"
-        );
     }
 }

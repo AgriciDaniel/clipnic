@@ -6,6 +6,7 @@
 //! a fresh approved `vh-ledger` gate (`PaidApiApprovalProof`).
 
 use crate::CodeFilmError;
+use crate::paid_jobs::{self, PaidJob, PaidJobState};
 use crate::huashu::{confine_project_path, has_url_scheme, spawn_and_wait_bounded_labeled};
 use crate::sandbox::find_in_path;
 use serde::{Deserialize, Serialize};
@@ -15,12 +16,17 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use vh_core::{ArtifactHash, ConfinedPath, SceneCard};
-use vh_media::{promote_atomic, reject_url_or_symlink, verify_full_decode};
+use vh_core::{ActionClass, ArtifactHash, ConfinedPath, ProjectSlug, SceneCard};
+use vh_media::{promote_atomic, reject_url_or_symlink, verify_outside_media};
 
 const WITH_KEY_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const VEO_API_TIMEOUT: Duration = Duration::from_secs(210);
 const MAX_VEO_OPERATION_ENVELOPE_BYTES: usize = 256 * 1024;
+const MAX_FLOW_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+/// The request is one argument of a program, and Linux allows 128 KiB for one.
+const MAX_VEO_REQUEST_BYTES: usize = 120_000;
+/// Free space needed before a paid call, the same as for an export.
+const MIN_FREE_BYTES_TO_PAY: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -76,21 +82,6 @@ pub struct PaidApiApprovalProof {
     pub approved: bool,
 }
 
-/// Result of an approval-gated official Gemini Veo 3.1 REST dispatch.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum VeoGenerationOutcome {
-    Promoted {
-        sha256: ArtifactHash,
-        ffprobe_json: String,
-    },
-    AsyncOperation {
-        operation_name: String,
-        done: bool,
-        metadata: Option<serde_json::Value>,
-        raw_envelope: serde_json::Value,
-    },
-}
-
 fn find_with_key_bin() -> Option<PathBuf> {
     find_in_path("with-key").or_else(|| {
         std::env::var_os("HOME")
@@ -140,7 +131,11 @@ pub fn flow_doctor(vault_root: &Path) -> FlowDoctorReport {
             flow_studio.display()
         ));
     }
-    if gemini_api_key_present {
+    if let Some(why) = vh_core::paid_video::why_off() {
+        notes.push(format!(
+            "{why} Planning shots offline for Google Flow and importing a clip made elsewhere work without a key."
+        ));
+    } else if gemini_api_key_present {
         notes.push(
             "Google API key detected (paid Veo 3.1 REST calls still require an approved vh-ledger gate)."
                 .to_owned(),
@@ -372,7 +367,7 @@ pub fn import_flow_clip(
     let staged = parent.join(format!(".vh-stage-flow-{}.mp4", ulid::Ulid::new()));
     std::fs::copy(src_mp4, &staged)?;
 
-    let decoded = match verify_full_decode(&staged) {
+    let decoded = match verify_outside_media(&staged, &|| false) {
         Ok(d) => d,
         Err(e) => {
             let _ = std::fs::remove_file(&staged);
@@ -384,9 +379,43 @@ pub fn import_flow_clip(
     Ok((hash, probe))
 }
 
+pub(crate) const VEO_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/";
+
 /// Official Gemini Veo 3.1 long-running generation REST endpoint.
 pub(crate) const VEO_OFFICIAL_API_URL: &str =
     "https://generativelanguage.googleapis.com/v1beta/models/veo-3.1-generate-preview:predictLongRunning";
+
+/// Why a spend request for `target` is refused: it would pay for a Flow shot, and the model of the
+/// paid call is shut down. `None` for every other request.
+pub fn flow_spend_is_off(
+    project_dir: &Path,
+    class: ActionClass,
+    slug: &ProjectSlug,
+    target: &str,
+) -> Option<String> {
+    let for_a_shot = class == ActionClass::Spend
+        && (target.starts_with("flow:") || flow_shot_for_target(project_dir, slug, target).is_some());
+    if !for_a_shot || check_model_in_service().is_ok() {
+        return None;
+    }
+    vh_core::paid_video::why_off().map(|why| format!("{why} There is nothing to approve."))
+}
+
+/// Refuses the paid call while its model is shut down.
+pub fn check_model_in_service() -> Result<(), CodeFilmError> {
+    // The tests of the paid call have a fake Google that still runs the model. Not in a release.
+    if cfg!(debug_assertions) && std::env::var_os("CLIPNIC_TEST_VEO_IN_SERVICE").is_some() {
+        return Ok(());
+    }
+    let Some(date) = vh_core::paid_video::VEO_SHUT_DOWN else {
+        return Ok(());
+    };
+    let model = VEO_OFFICIAL_API_URL.rsplit(['/', ':']).nth(1).unwrap_or_default();
+    Err(CodeFilmError::RenderFailed(format!(
+        "Google shut down {model}, the video model that this paid call uses, on {date}. Clipnic \
+         cannot make this video. Nothing was sent to Google"
+    )))
+}
 
 /// Fixed POSIX `sh` wrapper executed under `with-key -k <KEY> -- sh -c`.
 ///
@@ -398,10 +427,12 @@ pub(crate) const VEO_OFFICIAL_API_URL: &str =
 /// and streams the `x-goog-api-key` header over stdin to `curl --config -` so the secret never
 /// appears in `curl`'s `/proc/<pid>/cmdline` or `/proc/<pid>/environ`. All untrusted payload
 /// fields arrive strictly as positional argv (`$1` body, `$2` URL, `$3` staged path) after `--`.
+/// Without a body (`$1` URL, `$2` staged path) it reads instead: a GET that follows no redirect
+/// and prints the status and where a redirect points.
 pub(crate) const VEO_CURL_SH_SCRIPT: &str = r#"set -e
 LC_ALL=C
-if [ "$#" -ne 3 ]; then
-  printf '%s\n' 'veo api wrapper requires 3 positional arguments' >&2
+if [ "$#" -ne 3 ] && [ "$#" -ne 2 ]; then
+  printf '%s\n' 'veo api wrapper requires 2 or 3 positional arguments' >&2
   exit 2
 fi
 if [ -n "${GEMINI_API_KEY:-}" ]; then
@@ -418,39 +449,92 @@ case "$API_KEY_VAL" in
     exit 1
     ;;
 esac
-printf 'header = "x-goog-api-key: %s"\n' "$API_KEY_VAL" | (unset GEMINI_API_KEY GOOGLE_AI_API_KEY API_KEY_VAL; exec curl -q --config - -sS --fail-with-body --proto =https --proto-redir =https --connect-timeout 30 --max-time 180 -X POST -H "Content-Type: application/json" --data-raw "$1" -o "$3" -- "$2")"#;
+if [ "$#" -eq 3 ]; then
+  set -- --max-time 180 -X POST -H "Content-Type: application/json" -w '%{http_code}' --data-raw "$1" -o "$3" -- "$2"
+else
+  set -- --globoff --max-time 900 --max-filesize 4294967296 -w '%{http_code} %{redirect_url}' -o "$2" -- "$1"
+fi
+printf 'header = "x-goog-api-key: %s"\n' "$API_KEY_VAL" | (unset GEMINI_API_KEY GOOGLE_AI_API_KEY API_KEY_VAL; exec curl -q --config - -sS --fail-with-body --proto =https --proto-redir =https --connect-timeout 30 "$@")"#;
 
-/// Constructs the exact argv passed to `with-key` for an approval-gated Veo 3.1 REST call using
-/// the specified key name (`GEMINI_API_KEY` or `GOOGLE_AI_API_KEY`).
-pub(crate) fn build_veo_with_key_args_for_key(
-    key_name: &str,
-    body: &str,
+/// Constructs the exact argv passed to `with-key` for a Veo 3.1 REST call using the specified key
+/// name (`GEMINI_API_KEY` or `GOOGLE_AI_API_KEY`). `args` are those of [`VEO_CURL_SH_SCRIPT`].
+fn build_veo_with_key_args_for_key(key_name: &str, args: &[OsString]) -> Vec<OsString> {
+    ["-k", key_name, "--", "sh", "-c", VEO_CURL_SH_SCRIPT, "--"]
+        .into_iter()
+        .map(OsString::from)
+        .chain(args.iter().cloned())
+        .collect()
+}
+
+/// `curl` with the Google key, by way of [`VEO_CURL_SH_SCRIPT`].
+fn keyed_veo_curl(args: &[OsString]) -> Result<Command, CodeFilmError> {
+    let provider = vh_core::api_keys::Provider::Veo;
+    let mut cmd = if let Some(key) = provider.resolve() {
+        let mut cmd = Command::new("sh");
+        cmd.env_remove("GOOGLE_AI_API_KEY")
+            .args(["-c", VEO_CURL_SH_SCRIPT, "--"])
+            .args(args);
+        key.inject(&mut cmd, provider);
+        cmd
+    } else {
+        let (helper, name) = resolve_with_key_helper().ok_or_else(missing_veo_key)?;
+        let mut cmd = Command::new(helper);
+        cmd.args(build_veo_with_key_args_for_key(name, args))
+            .env_remove("GEMINI_API_KEY")
+            .env_remove("GOOGLE_AI_API_KEY");
+        cmd
+    };
+    cmd.env_remove("PEXELS_API_KEY");
+    Ok(cmd)
+}
+
+/// Reads `url` into `staged` and returns the HTTP status and, for a redirect, its target. The
+/// redirect is not followed. `None` means that no complete answer arrived.
+pub(crate) fn veo_get(
     url: &str,
     staged: &Path,
-) -> Vec<OsString> {
-    vec![
-        OsString::from("-k"),
-        OsString::from(key_name),
-        OsString::from("--"),
-        OsString::from("sh"),
-        OsString::from("-c"),
-        OsString::from(VEO_CURL_SH_SCRIPT),
-        OsString::from("--"),
-        OsString::from(body),
-        OsString::from(url),
-        staged.as_os_str().to_os_string(),
-    ]
+    with_key: bool,
+    timeout: Duration,
+) -> Result<Option<(u16, String)>, CodeFilmError> {
+    let mut cmd = if with_key {
+        keyed_veo_curl(&[url.into(), staged.into()])?
+    } else {
+        let mut cmd = Command::new("curl");
+        cmd.args(["-q", "-sS", "--fail-with-body", "--proto", "=https", "--connect-timeout", "30"])
+            .args(["--globoff", "--max-time", "900", "--max-filesize", "4294967296"])
+            .args(["-w", "%{http_code} %{redirect_url}", "-o"])
+            .arg(staged)
+            .args(["--", url])
+            .env_remove("GEMINI_API_KEY")
+            .env_remove("GOOGLE_AI_API_KEY")
+            .env_remove("PEXELS_API_KEY");
+        cmd
+    };
+    let Ok(out) = spawn_and_wait_bounded_labeled(&mut cmd, timeout, "veo api read") else {
+        return Ok(None);
+    };
+    let said = String::from_utf8_lossy(&out.stdout);
+    let (code, next) = said.trim().split_once(' ').unwrap_or((said.trim(), ""));
+    let code = code.parse().unwrap_or(0);
+    // Exit 22 is a refusal with a status, 400 and up. Anything else but success is a broken line.
+    if !out.status.success() && (out.status.code() != Some(22) || code < 400) {
+        return Ok(None);
+    }
+    Ok(Some((code, next.to_owned())))
 }
 
 /// Constructs the exact argv passed to `with-key` for an approval-gated Veo 3.1 REST call
 /// defaulting to `GEMINI_API_KEY`.
 #[cfg(test)]
 pub(crate) fn build_veo_with_key_args(body: &str, url: &str, staged: &Path) -> Vec<OsString> {
-    build_veo_with_key_args_for_key("GEMINI_API_KEY", body, url, staged)
+    build_veo_with_key_args_for_key(
+        "GEMINI_API_KEY",
+        &[body.into(), url.into(), staged.into()],
+    )
 }
 
 /// Parses a bounded Veo `:predictLongRunning` JSON envelope (Operation or Error).
-fn parse_veo_json_envelope(raw: &str) -> Result<VeoGenerationOutcome, CodeFilmError> {
+fn parse_veo_json_envelope(raw: &str) -> Result<(String, serde_json::Value), CodeFilmError> {
     let val: serde_json::Value = serde_json::from_str(raw).map_err(|err| {
         CodeFilmError::RenderFailed(format!(
             "Veo 3.1 returned malformed JSON response: {err}"
@@ -465,17 +549,7 @@ fn parse_veo_json_envelope(raw: &str) -> Result<VeoGenerationOutcome, CodeFilmEr
         .filter(|s| !s.is_empty());
 
     if let Some(operation_name) = op_name {
-        let done = val
-            .get("done")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        let metadata = val.get("metadata").cloned();
-        return Ok(VeoGenerationOutcome::AsyncOperation {
-            operation_name: operation_name.to_owned(),
-            done,
-            metadata,
-            raw_envelope: val,
-        });
+        return Ok((operation_name.to_owned(), val));
     }
 
     if let Some(err_obj) = val.get("error") {
@@ -494,7 +568,10 @@ fn parse_veo_json_envelope(raw: &str) -> Result<VeoGenerationOutcome, CodeFilmEr
     ))
 }
 
-fn sniff_and_parse_veo_json(path: &Path) -> Result<Option<VeoGenerationOutcome>, CodeFilmError> {
+/// The operation name and whole answer in `path`, or `None` when it is not JSON.
+pub(crate) fn read_operation(
+    path: &Path,
+) -> Result<Option<(String, serde_json::Value)>, CodeFilmError> {
     let mut sniff_file = std::fs::File::open(path)?;
     let mut head = [0u8; 64];
     let n = sniff_file.read(&mut head)?;
@@ -518,28 +595,10 @@ fn sniff_and_parse_veo_json(path: &Path) -> Result<Option<VeoGenerationOutcome>,
     parse_veo_json_envelope(&text).map(Some)
 }
 
-/// Calls the official Gemini Veo 3.1 REST endpoint ONLY after verifying a fresh approved
-/// `vh-ledger` gate (`PaidApiApprovalProof`). Fails closed when unapproved and never uses
-/// browser automation or prints secret keys.
-pub fn generate_veo_official_api(
-    proof: &PaidApiApprovalProof,
-    shot: &FlowShotPacket,
-    dest: &ConfinedPath,
-) -> Result<VeoGenerationOutcome, CodeFilmError> {
-    if !proof.approved || proof.approval_id.trim().is_empty() {
-        return Err(CodeFilmError::SandboxRejected(
-            "paid Veo 3.1 API call requires a fresh approved vh-ledger gate".to_owned(),
-        ));
-    }
-    if shot.prompt.trim().is_empty()
-        || !matches!(shot.aspect_ratio.as_str(), "16:9" | "9:16" | "1:1")
-        || !matches!(shot.duration_sec, 4 | 6 | 8)
-    {
-        return Err(CodeFilmError::RenderFailed(
-            "shot packet failed validation before Veo 3.1 API dispatch".to_owned(),
-        ));
-    }
-    let payload = serde_json::json!({
+/// The exact JSON body sent to Veo for `shot`. Approval hashes cover these bytes, so what a
+/// person approved and what is paid for cannot drift apart.
+fn veo_request_body(shot: &FlowShotPacket) -> Result<String, CodeFilmError> {
+    Ok(serde_json::to_string(&serde_json::json!({
         "instances": [{
             "prompt": shot.prompt,
         }],
@@ -548,8 +607,176 @@ pub fn generate_veo_official_api(
             "durationSeconds": shot.duration_sec,
             "negativePrompt": shot.negative_prompt,
         }
-    });
-    let body = serde_json::to_string(&payload)?;
+    }))?)
+}
+
+/// Approval hash for paying to generate `shot`.
+///
+/// Contract: two hashes are equal only if project, target and the exact request sent to Veo are
+/// equal. Fields that are not sent, such as the title, do not change it.
+pub fn flow_shot_action_hash(
+    slug: &ProjectSlug,
+    target: &str,
+    shot: &FlowShotPacket,
+) -> Result<ArtifactHash, CodeFilmError> {
+    let base = vh_core::action_hash_for(ActionClass::Spend, slug, target).to_hex();
+    let body = veo_request_body(shot)?;
+    Ok(ArtifactHash::of_slice(
+        format!("{base}\n{VEO_OFFICIAL_API_URL}\n{body}").as_bytes(),
+    ))
+}
+
+/// The shot in `flow/shots.json` that a spend request for `target` names, as it is now.
+pub fn flow_shot_for_target(
+    project_dir: &Path,
+    slug: &ProjectSlug,
+    target: &str,
+) -> Option<FlowShotPacket> {
+    let shot_id = target
+        .strip_prefix(&format!("flow:{slug}:"))
+        .unwrap_or(target);
+    let manifest_path = project_dir.join("flow/shots.json");
+    if !manifest_path.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut raw = String::new();
+    std::fs::File::open(manifest_path)
+        .ok()?
+        .take(MAX_FLOW_MANIFEST_BYTES)
+        .read_to_string(&mut raw)
+        .ok()?;
+    let manifest: FlowProjectManifest = serde_json::from_str(&raw).ok()?;
+    manifest.shots.into_iter().find(|s| s.shot_id == shot_id)
+}
+
+/// Approval hash to record when an action is requested for the project in `project_dir`.
+///
+/// Contract: a spend request that names a shot in `flow/shots.json` is bound to that shot as it
+/// is now. Everything else gets the plain `(class, project, target)` hash, which never
+/// authorizes a Flow shot.
+pub fn approval_action_hash(
+    project_dir: &Path,
+    class: ActionClass,
+    slug: &ProjectSlug,
+    target: &str,
+) -> ArtifactHash {
+    (class == ActionClass::Spend)
+        .then(|| flow_shot_for_target(project_dir, slug, target))
+        .flatten()
+        .and_then(|shot| flow_shot_action_hash(slug, target, &shot).ok())
+        .unwrap_or_else(|| vh_core::action_hash_for(class, slug, target))
+}
+
+fn resolve_with_key_helper() -> Option<(PathBuf, &'static str)> {
+    find_with_key_bin().and_then(|bin| detect_veo_api_key_name(&bin).map(|name| (bin, name)))
+}
+
+fn missing_veo_key() -> CodeFilmError {
+    CodeFilmError::RenderFailed(
+        "Add a Google key in Settings > Tools or set GEMINI_API_KEY or GOOGLE_AI_API_KEY".to_owned(),
+    )
+}
+
+/// Whether `shot` has a prompt and a length and format that a paid call accepts.
+pub fn can_be_paid_for(shot: &FlowShotPacket) -> bool {
+    !shot.prompt.trim().is_empty()
+        && matches!(shot.aspect_ratio.as_str(), "16:9" | "9:16" | "1:1")
+        && matches!(shot.duration_sec, 4 | 6 | 8)
+}
+
+/// Checks what can be known before paying for `shot`. Call it before the approval is used.
+///
+/// Contract: when this passes, the model is in service, the shot is one Veo accepts, a key is available, `dest` is free, no
+/// earlier paid video for it is still to be fetched, and a moment ago a file could be written
+/// beside it and beside the payment records, and the drive had 1 GiB left. Free space that cannot
+/// be read is a refusal.
+pub fn check_before_paying(
+    shot: &FlowShotPacket,
+    project_dir: &Path,
+    dest: &ConfinedPath,
+) -> Result<(), CodeFilmError> {
+    check_model_in_service()?;
+    if !can_be_paid_for(shot) {
+        return Err(CodeFilmError::RenderFailed(
+            "shot packet failed validation before Veo 3.1 API dispatch".to_owned(),
+        ));
+    }
+    if dest.as_path().symlink_metadata().is_ok() {
+        return Err(CodeFilmError::Media(vh_media::MediaError::TargetExists(
+            dest.as_path().to_path_buf(),
+        )));
+    }
+    paid_jobs::check_not_already_paid(project_dir, &below_deliverables(dest.as_path()))?;
+    let records = paid_jobs::folder(project_dir)?;
+    for probe in [beside(dest, "check"), records.join(format!("{}.check", ulid::Ulid::new()))] {
+        std::fs::File::create_new(&probe)?;
+        std::fs::remove_file(&probe)?;
+    }
+    if veo_request_body(shot)?.len() > MAX_VEO_REQUEST_BYTES {
+        return Err(CodeFilmError::RenderFailed("the prompt is too long to send".to_owned()));
+    }
+    check_free_space(dest.as_path().parent().unwrap_or(Path::new(".")))?;
+    if vh_core::api_keys::Provider::Veo.resolve().is_none() && resolve_with_key_helper().is_none() {
+        return Err(missing_veo_key());
+    }
+    Ok(())
+}
+
+pub(crate) fn check_free_space(folder: &Path) -> Result<(), CodeFilmError> {
+    vh_media::qc::check_free_disk_space(folder, MIN_FREE_BYTES_TO_PAY)?;
+    Ok(())
+}
+
+/// How a payment record names a file in the project's `deliverables` folder.
+pub(crate) fn below_deliverables(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    format!("deliverables/{}", name.to_string_lossy())
+}
+
+/// A fresh name beside `dest`: `<name>.<id>.<suffix>`.
+pub(crate) fn beside(dest: &ConfinedPath, suffix: &str) -> PathBuf {
+    let mut name = dest.as_path().as_os_str().to_owned();
+    name.push(format!(".{}.{suffix}", ulid::Ulid::new()));
+    PathBuf::from(name)
+}
+
+/// Moves what the paid call wrote to `kept` and names the file in the error.
+fn keep_received(staged: &Path, kept: &Path, err: &dyn std::fmt::Display) -> CodeFilmError {
+    if !std::fs::metadata(staged).is_ok_and(|m| m.len() > 0) {
+        let _ = std::fs::remove_file(staged);
+        return CodeFilmError::RenderFailed(err.to_string());
+    }
+    let at = if std::fs::rename(staged, kept).is_ok() { kept } else { staged };
+    CodeFilmError::RenderFailed(format!(
+        "{err}. This call may have been paid for, so what arrived was kept at {}",
+        at.display()
+    ))
+}
+
+/// Calls the official Gemini Veo 3.1 REST endpoint ONLY after verifying a fresh approved
+/// `vh-ledger` gate (`PaidApiApprovalProof`). Fails closed when unapproved and never uses
+/// browser automation or prints secret keys.
+///
+/// `dest` is the file for the video in the `deliverables` folder of the project in `project_dir`.
+///
+/// Contract: nothing is sent unless [`check_before_paying`] passes and a [`PaidJob`] is on disk.
+/// The record goes away only when Google refused the request (HTTP 4xx) or was never reached. The
+/// job returned is saved with [`paid_jobs::fetch_paid_video`]. After an error, whatever arrived is
+/// kept beside `dest` as `<name>.<id>.kept` and named. Only the body of an error is deleted.
+pub fn generate_veo_official_api(
+    proof: &PaidApiApprovalProof,
+    shot: &FlowShotPacket,
+    project_dir: &Path,
+    request_hash: ArtifactHash,
+    dest: &ConfinedPath,
+) -> Result<PaidJob, CodeFilmError> {
+    if !proof.approved || proof.approval_id.trim().is_empty() {
+        return Err(CodeFilmError::SandboxRejected(
+            "paid Veo 3.1 API call requires a fresh approved vh-ledger gate".to_owned(),
+        ));
+    }
+    check_before_paying(shot, project_dir, dest)?;
+    let body = veo_request_body(shot)?;
     let parent = dest.as_path().parent().ok_or_else(|| {
         CodeFilmError::Core(vh_core::CoreError::PathConfined(
             dest.as_path().to_path_buf(),
@@ -557,75 +784,135 @@ pub fn generate_veo_official_api(
     })?;
     let staged = parent.join(format!(".vh-stage-veo-{}.mp4", ulid::Ulid::new()));
 
-    let provider = vh_core::api_keys::Provider::Veo;
-    let mut cmd = if let Some(key) = provider.resolve() {
-        let mut cmd = Command::new("sh");
-        cmd.env_remove("GOOGLE_AI_API_KEY")
-            .args(["-c", VEO_CURL_SH_SCRIPT, "--", &body, VEO_OFFICIAL_API_URL])
-            .arg(&staged);
-        key.inject(&mut cmd, provider);
-        cmd
-    } else {
-        let (helper, name) = find_with_key_bin()
-            .and_then(|bin| detect_veo_api_key_name(&bin).map(|name| (bin, name)))
-            .ok_or_else(|| CodeFilmError::RenderFailed(
-                "Add a Google key in Settings > Tools or set GEMINI_API_KEY or GOOGLE_AI_API_KEY".to_owned()
-            ))?;
-        let mut cmd = Command::new(helper);
-        cmd.args(build_veo_with_key_args_for_key(
-            name,
-            &body,
-            VEO_OFFICIAL_API_URL,
-            &staged,
-        ))
-        .env_remove("GEMINI_API_KEY")
-        .env_remove("GOOGLE_AI_API_KEY");
-        cmd
+    let mut job = PaidJob {
+        id: ulid::Ulid::new().to_string(),
+        state: PaidJobState::Sent,
+        operation_name: None,
+        shot_id: shot.shot_id.clone(),
+        approval_id: proof.approval_id.clone(),
+        request_hash: request_hash.to_hex(),
+        output: below_deliverables(dest.as_path()),
+        answer_file: below_deliverables(&staged),
+        sent_at: jiff::Timestamp::now(),
+        answer: None,
+        video_sha256: None,
     };
-    cmd.env_remove("PEXELS_API_KEY");
+    let mut cmd =
+        keyed_veo_curl(&[body.into(), VEO_OFFICIAL_API_URL.into(), staged.clone().into()])?;
+    let _lock = job.begin(project_dir)?;
+    let kept = beside(dest, "kept");
+    let mut keep = |err: &dyn std::fmt::Display| {
+        let err = keep_received(&staged, &kept, err);
+        for path in [&kept, &staged] {
+            if path.is_file() {
+                job.answer_is_at(project_dir, path);
+                break;
+            }
+        }
+        err
+    };
     let out = match spawn_and_wait_bounded_labeled(&mut cmd, VEO_API_TIMEOUT, "veo api request") {
         Ok(out) => out,
-        Err(err) => {
-            let _ = std::fs::remove_file(&staged);
-            return Err(err);
+        // The program did not start. A child that was lost while waiting is another matter.
+        Err(CodeFilmError::Io(err)) if err.raw_os_error() != Some(libc::ECHILD) => {
+            job.forget(project_dir);
+            return Err(CodeFilmError::RenderFailed(format!("{err}. Nothing was sent")));
         }
+        Err(err) => return Err(keep(&err)),
     };
-
+    let status: u16 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0);
+    match out.status.code() {
+        // No usable key, no `curl`, or no connection.
+        Some(1..=3 | 5..=7 | 35 | 126 | 127) => {
+            let _ = std::fs::remove_file(&staged);
+            job.forget(project_dir);
+            return Err(CodeFilmError::RenderFailed(
+                "Google could not be reached, or no usable key was found. Nothing was sent".to_owned(),
+            ));
+        }
+        // With `--fail-with-body`, curl exits with 22 when the server answered 400 or more. Only
+        // 4xx says that the request was not accepted.
+        Some(22) => {
+            let reason = google_reason(&staged);
+            let _ = std::fs::remove_file(&staged);
+            let end = if (400..500).contains(&status) {
+                job.forget(project_dir);
+                "Google refused the request, so nothing should be charged".to_owned()
+            } else {
+                let record = job.record_path(project_dir);
+                format!("It may have been paid for. The record is {}", record.display())
+            };
+            return Err(CodeFilmError::RenderFailed(format!("Google answered {status}{reason}. {end}")));
+        }
+        _ => {}
+    }
+    // A name that arrived counts, even when the connection broke right after it.
+    if staged.is_file() {
+        match read_operation(&staged) {
+            Ok(Some(_)) => {
+                job.take_operation(project_dir)?;
+                return Ok(job);
+            }
+            Ok(None) => {}
+            Err(err) => return Err(keep(&err)),
+        }
+    }
     if !out.status.success() || !staged.is_file() {
-        let _ = std::fs::remove_file(&staged);
-        return Err(CodeFilmError::RenderFailed(format!(
-            "Veo 3.1 API request failed (approval {})",
-            proof.approval_id
-        )));
+        let err = format!("Veo 3.1 API request failed (approval {})", proof.approval_id);
+        return Err(keep(&err));
     }
+    // A video came directly. `fetch_paid_video` checks and publishes it like any other.
+    std::fs::rename(&staged, &kept).map_err(|err| keep(&err))?;
+    job.answer_is_at(project_dir, &kept);
+    Ok(job)
+}
 
-    // If the endpoint returned a `:predictLongRunning` JSON Operation envelope (or JSON error
-    // object), parse it boundedly (<= 256 KiB), remove the staged file, and return cleanly.
-    match sniff_and_parse_veo_json(&staged) {
-        Ok(Some(outcome)) => {
-            let _ = std::fs::remove_file(&staged);
-            return Ok(outcome);
-        }
-        Ok(None) => {}
-        Err(err) => {
-            let _ = std::fs::remove_file(&staged);
-            return Err(err);
-        }
-    }
-
-    let decoded = match verify_full_decode(&staged) {
-        Ok(d) => d,
-        Err(e) => {
-            let _ = std::fs::remove_file(&staged);
-            return Err(CodeFilmError::Media(e));
-        }
+/// Google's own words for an error, as `: <text>`, or nothing. Words that look like a key or a
+/// path are left out.
+pub(crate) fn google_reason(path: &Path) -> String {
+    let mut raw = String::new();
+    let _ = std::fs::File::open(path)
+        .map(|file| file.take(MAX_VEO_OPERATION_ENVELOPE_BYTES as u64).read_to_string(&mut raw));
+    let answer: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let Some(message) = answer.pointer("/error/message").and_then(serde_json::Value::as_str) else {
+        return String::new();
     };
+    let words: Vec<&str> = message
+        .split_whitespace()
+        .filter(|w| !w.contains("AIza") && !w.starts_with('/'))
+        .collect();
+    let text: String = words
+        .join(" ")
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .take(300)
+        .collect();
+    format!(": {}", text.trim_end_matches('.'))
+}
+
+/// Checks a paid video and moves it to `dest`, which must be free. If that fails, the file is
+/// kept as `kept` and named in the error.
+pub(crate) fn publish_video(
+    staged: &Path,
+    dest: &ConfinedPath,
+    kept: &Path,
+) -> Result<(ArtifactHash, String), CodeFilmError> {
+    let decoded = verify_outside_media(staged, &|| false)
+        .map_err(|err| keep_received(staged, kept, &err))?;
     let probe = decoded.ffprobe_json().to_owned();
-    let hash = promote_atomic(decoded, dest)?;
-    Ok(VeoGenerationOutcome::Promoted {
-        sha256: hash,
-        ffprobe_json: probe,
-    })
+    // `promote_atomic` deletes its staged file on every error, so hold a second one until it
+    // succeeds: another name for the file, or a copy where the drive has no hard links.
+    let second = std::fs::hard_link(staged, kept)
+        .or_else(|_| std::fs::copy(staged, kept).map(|_| ()));
+    if let Err(err) = second {
+        let _ = std::fs::remove_file(kept);
+        return Err(keep_received(staged, kept, &err));
+    }
+    let hash = promote_atomic(decoded, dest).map_err(|err| {
+        CodeFilmError::RenderFailed(format!("{err}. The paid video was kept at {}", kept.display()))
+    })?;
+    let _ = std::fs::remove_file(kept);
+    Ok((hash, probe))
 }
 
 fn contains_unicode_dash(text: &str) -> bool {
@@ -802,6 +1089,8 @@ mod tests {
                 "POST".to_owned(),
                 "-H".to_owned(),
                 "Content-Type: application/json".to_owned(),
+                "-w".to_owned(),
+                "%{http_code}".to_owned(),
                 "--data-raw".to_owned(),
                 hostile_body,
                 "-o".to_owned(),
@@ -928,9 +1217,7 @@ mod tests {
         let staged = tmp.path().join("staged.mp4");
         let with_key_args = build_veo_with_key_args_for_key(
             "GOOGLE_AI_API_KEY",
-            "{}",
-            VEO_OFFICIAL_API_URL,
-            &staged,
+            &["{}".into(), VEO_OFFICIAL_API_URL.into(), staged.into()],
         );
         assert_eq!(with_key_args[1], OsString::from("GOOGLE_AI_API_KEY"));
         let sh_program = &with_key_args[3];
@@ -970,41 +1257,14 @@ mod tests {
                 "progressPercent": 15
             }
         }"#;
-        let outcome = parse_veo_json_envelope(op_json).expect("valid operation envelope");
-        match outcome {
-            VeoGenerationOutcome::AsyncOperation {
-                operation_name,
-                done,
-                metadata,
-                raw_envelope,
-            } => {
-                assert_eq!(
-                    operation_name,
-                    "models/veo-3.1-generate-preview/operations/op-12345"
-                );
-                assert!(!done);
-                assert!(metadata.is_some());
-                assert_eq!(
-                    raw_envelope.get("name").and_then(serde_json::Value::as_str),
-                    Some("models/veo-3.1-generate-preview/operations/op-12345")
-                );
-            }
-            VeoGenerationOutcome::Promoted { .. } => {
-                panic!("expected AsyncOperation, got Promoted")
-            }
-        }
+        let (name, answer) = parse_veo_json_envelope(op_json).expect("valid operation envelope");
+        assert_eq!(name, "models/veo-3.1-generate-preview/operations/op-12345");
+        assert_eq!(answer["metadata"]["progressPercent"], 15);
 
         // Also supports `operation` field name.
         let op_alt = r#"{"operation": "operations/alt-99", "done": true}"#;
-        let alt_outcome = parse_veo_json_envelope(op_alt).expect("alt operation envelope");
-        assert!(matches!(
-            alt_outcome,
-            VeoGenerationOutcome::AsyncOperation {
-                ref operation_name,
-                done: true,
-                ..
-            } if operation_name == "operations/alt-99"
-        ));
+        let (name, answer) = parse_veo_json_envelope(op_alt).expect("alt operation envelope");
+        assert_eq!((name.as_str(), &answer["done"]), ("operations/alt-99", &true.into()));
 
         // JSON error object without operation name returns redacted RenderFailed.
         let token_like = format!("{}{}", concat!("AI", "za"), "FakeErrorSecret");

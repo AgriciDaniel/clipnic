@@ -6,6 +6,7 @@ pub mod failure;
 pub mod fs;
 pub mod ids;
 pub mod ipc;
+pub mod paid_video;
 pub mod proc;
 pub mod stage;
 pub mod storyboard;

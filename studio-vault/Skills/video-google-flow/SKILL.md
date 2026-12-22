@@ -1,6 +1,6 @@
 ---
 name: video-google-flow
-description: Offline Google Flow shot planner, continuity sheets, Veo 3.1 and Omni prompt craft, credit budgets, and identity-bound supplied-clip review without browser automation or unsolicited spend.
+description: Offline Google Flow shot planner (Clipnic makes no paid Veo video, that call is switched off), continuity sheets, Veo 3.1 and Omni prompt craft, credit budgets, and identity-bound supplied-clip review without browser automation or unsolicited spend.
 category: generation
 engine: hybrid
 ---
@@ -13,6 +13,7 @@ Local-first pre-production, prompt craft, and supplied-clip review for Google Fl
 
 - **Offline planning and review only:** This skill NEVER automates Google Flow in a browser, NEVER bypasses login/anti-bot/reCAPTCHA gates, and NEVER submits paid or credit-consuming generations on the user's behalf.
 - **Zero standing authority:** Any generation, account access, credit spend, or upload is performed manually by Daniel (or after explicit human approval in a sanctioned workflow).
+- **No paid call from Clipnic:** Clipnic's paid Veo call is switched off: Google shut its model down on 22 October 2026, so Clipnic refuses it and nothing is charged. Never ask for a spend approval for it. What works is this offline planning, and importing a clip that a person made in Google Flow or elsewhere (`clipnic flow import-clip`). Check in Google Flow itself which models it offers today.
 
 ## Local Deliverables Produced
 

@@ -555,19 +555,60 @@ fn sha256_file_cancelable(
     Ok(ArtifactHash::from_bytes(arr))
 }
 
-/// Runs a full `ffmpeg` decode check and SHA-256 hash on `staging_path`, returning the
-/// `DecodedArtifact` typestate proof required for atomic promotion.
+/// Runs a full `ffmpeg` decode check and SHA-256 hash on a file this suite rendered, returning
+/// the `DecodedArtifact` typestate proof required for atomic promotion.
+///
+/// Contract: any error that ffmpeg reports while it reads and decodes the file refuses it, on
+/// every ffmpeg version, and so does a file that ends early. Otherwise ffmpeg conceals the damage
+/// and still reports success. Damage that ffmpeg decodes without a word is not noticed: any in a
+/// WAV, and small damage in the other formats, most often in VP9.
 pub fn verify_full_decode(staging_path: &Path) -> Result<DecodedArtifact, MediaError> {
     verify_full_decode_cancelable(staging_path, &|| false)
 }
 
+/// [`verify_full_decode`] that stops when `cancelled` returns true.
 pub fn verify_full_decode_cancelable(
     staging_path: &Path,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<DecodedArtifact, MediaError> {
+    decode_and_hash(staging_path, true, cancelled)
+}
+
+/// The decode check for files that came from outside: downloads, imported clips, and files that
+/// carry a stream copied from one.
+///
+/// Contract: ffmpeg can open and read the file to its end. Damaged packets are accepted, because
+/// ordinary files from outside have them (an MP3 with an `APEv2` or Lyrics3 tag reports one) and
+/// still play.
+pub fn verify_outside_media(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<DecodedArtifact, MediaError> {
+    decode_and_hash(path, false, cancelled)
+}
+
+/// Whether `stderr` of an ffmpeg run at `-v error` holds a message of ffmpeg itself, which looks
+/// like `[h264 @ 0x55d0] error while decoding`. Other text can come from the system, such as the
+/// loader, and says nothing about the file.
+fn ffmpeg_reported_an_error(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .any(|line| line.contains('[') && line.contains(" @ "))
+}
+
+fn decode_and_hash(
+    staging_path: &Path,
+    refuse_damage: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<DecodedArtifact, MediaError> {
     reject_url_or_symlink(staging_path)?;
     let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-v", "error", "-protocol_whitelist", "file", "-i"])
+    cmd.args(["-v", "error"]);
+    if refuse_damage {
+        // FFmpeg 6.1 loses the errors of damaged FLAC when it decodes sound in several threads.
+        cmd.args(["-xerror", "-threads:a", "1"]);
+    }
+    cmd.args(["-protocol_whitelist", "file", "-i"])
         .arg(staging_path)
         .args(["-f", "null", "-"]);
     let decode = run_tool_bounded(
@@ -578,7 +619,10 @@ pub fn verify_full_decode_cancelable(
         "ffmpeg decode",
         cancelled,
     )?;
-    if !decode.status.success() {
+    // FFmpeg 6.1 prints the errors and exits with 0, even with `-xerror`. Later versions exit with
+    // an error, except for a WebM or MKV that ends early.
+    let damaged = refuse_damage && ffmpeg_reported_an_error(&decode.stderr);
+    if !decode.status.success() || damaged {
         return Err(MediaError::ToolFailed {
             tool: "ffmpeg decode".to_owned(),
             stderr: String::from_utf8_lossy(&decode.stderr).into_owned(),
@@ -1153,6 +1197,20 @@ pub fn extract_clip_filmstrip_cancelable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_messages_of_ffmpeg_itself_count_as_damage() {
+        // FFmpeg 6.1 prints this and exits with 0, also with `-xerror`.
+        let said = b"[h264 @ 0x55555bfe3240] error while decoding MB 13 11, bytestream -5\n";
+        assert!(ffmpeg_reported_an_error(said));
+        assert!(ffmpeg_reported_an_error(b"\x1b[1;31m[aac @ 0x5]\x1b[0m Prediction is not allowed\n"));
+        for noise in [
+            "",
+            "ERROR: ld.so: object 'libx.so' from LD_PRELOAD cannot be preloaded: ignored.\n",
+        ] {
+            assert!(!ffmpeg_reported_an_error(noise.as_bytes()), "{noise}");
+        }
+    }
 
     #[test]
     fn url_inputs_are_refused() {

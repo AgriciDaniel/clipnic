@@ -18,6 +18,10 @@ use serde::{Deserialize, Serialize};
 use crate::{Ledger, LedgerError};
 
 const CATALOG_REL_PATH: &str = "wiki/governance/video-repo-catalog.md";
+/// The entry of the paid video call.
+const PAID_VIDEO_ID: &str = "engine:google-flow";
+/// The status of an entry that cannot be used now. Its summary says why.
+const UNAVAILABLE: &str = "unavailable";
 const FALLBACK_SOURCE_PATH: &str = "builtin:capability-routing-seed";
 const MAX_VAULT_MARKDOWN_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -59,6 +63,13 @@ pub struct CapabilityRouteRecord {
     pub updated_at: String,
 }
 
+impl CapabilityRouteRecord {
+    /// `false` for an entry that is listed only to say why it cannot be used.
+    pub fn is_available(&self) -> bool {
+        self.status != UNAVAILABLE
+    }
+}
+
 /// Counts returned after syncing capability routes from a vault into `SQLite`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilitySyncSummary {
@@ -82,12 +93,31 @@ pub fn match_capability_routes_from_vault_read_only(
     let now = Timestamp::now().to_string();
     let (routes_map, _, _, _) = collect_routes_from_vault_best_effort(vault_root, &now);
     let mut routes: Vec<CapabilityRouteRecord> = routes_map.into_values().collect();
+    routes.iter_mut().for_each(mark_paid_video_off);
     routes.sort_by(|a, b| {
         b.priority
             .cmp(&a.priority)
             .then_with(|| a.capability_id.cmp(&b.capability_id))
     });
     rank_capability_routes(routes, query, limit)
+}
+
+/// While the model of the paid video call is shut down, its entry is `unavailable` and says
+/// why, whatever the vault or an index written by an older version says.
+fn mark_paid_video_off(route: &mut CapabilityRouteRecord) {
+    if route.capability_id != PAID_VIDEO_ID {
+        return;
+    }
+    if let Some(why) = vh_core::paid_video::why_off() {
+        UNAVAILABLE.clone_into(&mut route.status);
+        route.priority = default_priority(&route.kind, &route.status);
+        "Paid Veo Video (Switched Off)".clone_into(&mut route.title);
+        "Proprietary (Switched Off)".clone_into(&mut route.license);
+        route.summary = format!(
+            "{why} Use skill:video-google-flow to plan shots offline for Google Flow, or import a \
+             clip made elsewhere."
+        );
+    }
 }
 
 fn collect_routes_from_vault_checked(
@@ -259,8 +289,24 @@ fn rank_capability_routes(
             .then_with(|| route_a.capability_id.cmp(&route_b.capability_id))
     });
 
-    scored.truncate(limit);
-    scored.into_iter().map(|(_, route)| route).collect()
+    // An entry that cannot be used never competes with the others. A query that names it still
+    // gets its reason, in the last place.
+    let unavailable = scored
+        .iter()
+        .position(|(_, route)| !route.is_available())
+        .map(|at| scored.remove(at).1)
+        .filter(|route| {
+            route
+                .keywords
+                .iter()
+                .any(|keyword| contains_phrase(&normalized_query, &normalize_phrase(keyword)))
+        });
+    scored.truncate(limit - usize::from(unavailable.is_some()));
+    scored
+        .into_iter()
+        .map(|(_, route)| route)
+        .chain(unavailable)
+        .collect()
 }
 
 impl Ledger {
@@ -383,6 +429,7 @@ impl Ledger {
                 updated_at: raw.updated_at,
             });
         }
+        records.iter_mut().for_each(mark_paid_video_off);
         Ok(records)
     }
 
@@ -733,7 +780,7 @@ fn infer_status(raw_status: &str, license: &str) -> String {
 fn default_priority(kind: &str, status: &str) -> i32 {
     match status {
         "external-byo" => 40,
-        "archived" => 20,
+        "archived" | UNAVAILABLE => 20,
         "opt-in" => 65,
         _ => match kind {
             "engine" => 80,
@@ -2050,6 +2097,7 @@ fn fallback_seed_records(now: &str) -> Vec<CapabilityRouteRecord> {
                 "bridge continuity",
                 "approval-gated",
                 "paid api",
+                "paid video",
             ],
         },
     ];
@@ -2293,6 +2341,52 @@ Align every card transition to the AudioMap downbeat.
             .match_capability_routes("xyzzy_nonexistent_capability_token", 5)
             .expect("no match");
         assert_eq!(no_match.len(), 0);
+    }
+
+    #[test]
+    fn the_catalog_never_offers_a_paid_video_model_that_is_shut_down() {
+        let Some(date) = vh_core::paid_video::VEO_SHUT_DOWN else {
+            return;
+        };
+        let (tmp, mut ledger) = open_temp_ledger();
+        let vault = tmp.path().join("vault");
+        // A vault that still offers the call, as an older or edited one may.
+        fs::create_dir_all(vault.join("wiki/governance")).expect("create governance");
+        fs::write(
+            vault.join(CATALOG_REL_PATH),
+            "| Repository | License | When to Use | Status |\n|---|---|---|---|\n\
+             | **Google Flow** | Proprietary | Veo cinematic ai video, paid video | active |\n",
+        )
+        .expect("write catalog");
+
+        for root in [tmp.path().join("no-vault"), vault] {
+            ledger.sync_capability_routes_from_vault(&root).expect("sync");
+            for query in [
+                "veo",
+                "google-flow",
+                "engine:google-flow",
+                "generate video with veo",
+                "generate a cinematic ai video",
+                "paid video api",
+            ] {
+                for limit in [1, 3, 20] {
+                    let indexed = ledger.match_capability_routes(query, limit).expect("match");
+                    let read_only = match_capability_routes_from_vault_read_only(&root, query, limit);
+                    for routes in [indexed, read_only] {
+                        assert!(routes.len() <= limit);
+                        let (last, others) = routes.split_last().expect("an answer");
+                        assert!(others.iter().all(|r| r.capability_id != PAID_VIDEO_ID));
+                        assert_eq!(last.capability_id, PAID_VIDEO_ID, "{query}: no reason given");
+                        assert!(!last.is_available(), "{query}: offered as {}", last.status);
+                        assert!(last.summary.contains(date) && !last.summary.contains('\n'));
+                    }
+                }
+            }
+            let blank = ledger.match_capability_routes("", 50).expect("blank");
+            assert!(blank.iter().all(|r| r.capability_id != PAID_VIDEO_ID));
+            let other = ledger.match_capability_routes("import a clip", 50).expect("other");
+            assert!(other.iter().all(|r| r.capability_id != PAID_VIDEO_ID));
+        }
     }
 
     #[test]

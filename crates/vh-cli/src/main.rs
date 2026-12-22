@@ -66,6 +66,15 @@ pub(crate) struct Cli {
     pub(crate) command: Commands,
 }
 
+/// The help line of `clipnic flow`.
+fn flow_about() -> String {
+    format!(
+        "Plan and check Google Flow shots offline, import a clip made elsewhere, and fetch videos already paid for. {}",
+        vh_core::paid_video::why_off()
+            .unwrap_or_else(|| "Paid video calls need an approval.".to_owned())
+    )
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Commands {
     /// Run the integrated stateless MCP 2.0 (2026-07-28) server over STDIO or loopback HTTP.
@@ -294,7 +303,7 @@ pub(crate) enum Commands {
         #[arg(long = "out-dir")]
         out_dir: PathBuf,
     },
-    /// Offline-first Google Flow shot packet planning, validation, clip import, and approval-gated official `Veo` API calls.
+    #[command(about = flow_about())]
     Flow {
         #[command(subcommand)]
         action: FlowAction,

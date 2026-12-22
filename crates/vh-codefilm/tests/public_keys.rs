@@ -25,10 +25,11 @@ fn check_veo(root: &Path) {
         approval_id: "offline".to_owned(),
         approved: false,
     };
-    assert!(generate_veo_official_api(&proof, &shot, &dest).is_err());
+    let hash = vh_core::ArtifactHash::of_slice(b"");
+    assert!(generate_veo_official_api(&proof, &shot, root, hash, &dest).is_err());
     assert!(!root.join("invoked").exists());
     proof.approved = true;
-    let err = generate_veo_official_api(&proof, &shot, &dest).unwrap_err();
+    let err = generate_veo_official_api(&proof, &shot, root, hash, &dest).unwrap_err();
     assert!(!err.to_string().contains("probe-value"));
     assert!(root.join("invoked").exists());
 }
@@ -98,6 +99,7 @@ echo '[]'
             .env("PATH", root)
             .env("XDG_CONFIG_HOME", root)
             .env("CLIPNIC_KEY_TEST_CASE", case)
+            .env("CLIPNIC_TEST_VEO_IN_SERVICE", "1")
             .env("EXPECTED", "saved-probe-value");
         if matches!(case, "env" | "alias" | "both") {
             cmd.env("PEXELS_API_KEY", "env-probe-value")
@@ -111,6 +113,10 @@ echo '[]'
                     "env-probe-value",
                 );
         }
+        // PATH holds nothing but this folder, and the paid call asks `df` for the free space.
+        let df = root.join("df");
+        fs::write(&df, "#!/bin/sh\necho Avail\necho 2000000000\n").unwrap();
+        fs::set_permissions(df, fs::Permissions::from_mode(0o700)).unwrap();
         let shell = root.join("sh");
         fs::write(
             &shell,

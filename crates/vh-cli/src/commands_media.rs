@@ -8,8 +8,10 @@ use clap::Subcommand;
 use vh_codefilm::{
     BUNDLED_TRANSITION_PRESETS, BUNDLED_VIDEO_COMPONENTS, DesignTokenSet, FFramesAdapter,
     FlowProjectManifest, PaidApiApprovalProof, PreviewRequest, ReaVideoAdapter,
-    Remotion21stAdapter, RenderAdapter, RenderRequest, ScaffoldRequest, VeoGenerationOutcome,
-    extract_style_teardown, flow_doctor, generate_contact_sheet, generate_veo_official_api,
+    Remotion21stAdapter, RenderAdapter, RenderRequest, ScaffoldRequest, PaidJob, VeoFetch,
+    check_before_paying, check_model_in_service,
+    extract_style_teardown, flow_doctor, flow_shot_action_hash, generate_contact_sheet,
+    fetch_paid_video, generate_veo_official_api, read_paid_jobs,
     import_flow_clip, init_flow_manifest, install_21st_component_scanned, search_21st_components,
     validate_flow_manifest,
 };
@@ -474,6 +476,18 @@ pub enum FlowAction {
         shot_id: String,
         #[arg(long = "approval-id")]
         approval_id: String,
+        /// How long to wait for the video. The payment is recorded either way.
+        #[arg(long = "wait-sec", default_value_t = 600)]
+        wait_sec: u64,
+    },
+    /// Fetch videos that were paid for and are not here yet. Free, and can be repeated.
+    Fetch {
+        #[arg(long)]
+        slug: String,
+        #[arg(long = "shot-id")]
+        shot_id: Option<String>,
+        #[arg(long = "wait-sec", default_value_t = 0)]
+        wait_sec: u64,
     },
 }
 
@@ -1140,7 +1154,7 @@ fn has_decodable_video_stream(path: &std::path::Path) -> bool {
                     && s.get("height").and_then(serde_json::Value::as_u64).unwrap_or(0) > 0
             })
         });
-    has_video && vh_media::verify_full_decode(path).is_ok()
+    has_video && vh_media::verify_outside_media(path, &|| false).is_ok()
 }
 
 pub fn handle_qc(vault: &StudioVault, action: QcAction) -> Result<()> {
@@ -1529,7 +1543,12 @@ pub fn handle_flow(vault: &StudioVault, action: FlowAction) -> Result<()> {
             slug,
             shot_id,
             approval_id,
+            wait_sec,
         } => {
+            // Before the approval is looked at: what is wrong with it does not matter now.
+            if let Err(err) = check_model_in_service() {
+                bail!("{err}. Nothing was charged, and no approval was used.");
+            }
             let slug = ProjectSlug::parse(&slug)?;
             let proj_dir = vault.scaffold_project_dirs(&slug)?;
             let manifest_path = proj_dir.join("flow/shots.json");
@@ -1582,8 +1601,21 @@ pub fn handle_flow(vault: &StudioVault, action: FlowAction) -> Result<()> {
                     approval.target
                 );
             };
-            let expected_action_hash =
-                vh_core::action_hash_for(ActionClass::Spend, &slug, expected_target);
+            let expected_action_hash = flow_shot_action_hash(&slug, expected_target, shot)?;
+            if approval.action_hash != expected_action_hash {
+                bail!(
+                    "approval '{approval_id}' does not cover shot '{shot_id}' as it is now. The \
+                     shot was edited or added after this approval was requested, or the approval \
+                     is from an older version of Clipnic. Request a new approval. Nothing was \
+                     spent."
+                );
+            }
+            let deliv_dir = proj_dir.join("deliverables");
+            let out_name = format!("flow-api-{}.mp4", sanitize_stem(&shot.shot_id));
+            let dest = ConfinedPath::new(&deliv_dir, Path::new(&out_name))?;
+            if let Err(err) = check_before_paying(shot, &proj_dir, &dest) {
+                bail!("{err}. Nothing was charged, and the approval is still unused.");
+            }
             let consumed = ledger.authorize_and_consume(
                 ActionClass::Spend,
                 expected_action_hash,
@@ -1595,55 +1627,126 @@ pub fn handle_flow(vault: &StudioVault, action: FlowAction) -> Result<()> {
                 approval_id: consumed.approval_id().to_owned(),
                 approved: true,
             };
-            let deliv_dir = proj_dir.join("deliverables");
-            let out_name = format!("flow-api-{}.mp4", sanitize_stem(&shot.shot_id));
-            let dest = ConfinedPath::new(&deliv_dir, Path::new(&out_name))?;
-            match generate_veo_official_api(&proof, shot, &dest)? {
-                VeoGenerationOutcome::Promoted {
-                    sha256,
-                    ffprobe_json,
-                } => {
-                    let seq = ledger.record_promoted_artifact(
-                        &slug,
-                        sha256,
-                        &format!("deliverables/{out_name}"),
-                        "flow-veo-api",
-                        &ffprobe_json,
-                        "Director (Veo API)",
-                        &ClientRequestId::generate(),
-                    )?;
-                    let proj = ledger.get_project(&slug)?;
-                    let arts = ledger.list_artifacts(&slug)?;
-                    let revs = ledger.list_reviews(&slug)?;
-                    vault.project_obsidian_view(&proj, &arts, &revs)?;
-                    emit_json(&serde_json::json!({
-                        "ok": true,
-                        "status": "promoted",
-                        "ledger_seq": seq,
-                        "sha256": sha256,
-                        "path": dest.as_path(),
-                    }))
-                }
-                VeoGenerationOutcome::AsyncOperation {
-                    operation_name,
-                    done,
-                    metadata,
-                    raw_envelope,
-                } => emit_json(&serde_json::json!({
-                    "ok": true,
-                    "status": "operation_queued",
-                    "slug": slug,
-                    "shot_id": shot_id,
-                    "approval_id": proof.approval_id,
-                    "operation_name": operation_name,
-                    "done": done,
-                    "metadata": metadata,
-                    "operation": raw_envelope,
-                    "next_step": "Poll the operation and import the finished MP4 via `clipnic flow import-clip`.",
-                })),
+            let job =
+                generate_veo_official_api(&proof, shot, &proj_dir, expected_action_hash, &dest)?;
+            emit_json(&fetch_and_report(vault, &mut ledger, &slug, job, wait_sec))
+        }
+        FlowAction::Fetch {
+            slug,
+            shot_id,
+            wait_sec,
+        } => {
+            let slug = ProjectSlug::parse(&slug)?;
+            let proj_dir = vault.project_dir(&slug);
+            let mut ledger = Ledger::open(&vault.ledger_path())?;
+            ledger.get_project(&slug)?;
+            if !proj_dir.is_dir() {
+                bail!("project '{slug}' is not among the active ones. Restore it first");
             }
+            let mut found = read_paid_jobs(&proj_dir)?;
+            if let Some(id) = shot_id {
+                found.jobs.retain(|job| job.shot_id == id);
+                if found.jobs.is_empty() {
+                    bail!("no paid call for shot '{id}' is on record in project '{slug}'");
+                }
+            }
+            let mut reports: Vec<_> = found
+                .unreadable
+                .iter()
+                .map(|path| {
+                    serde_json::json!({"ok": false, "status": "unreadable_record", "record": path})
+                })
+                .collect();
+            for job in found.jobs.into_iter().filter(PaidJob::is_open) {
+                reports.push(fetch_and_report(vault, &mut ledger, &slug, job, wait_sec));
+            }
+            emit_json(&serde_json::json!({
+                "ok": reports.iter().all(|r| r["ok"] == true),
+                "jobs": reports,
+            }))
         }
     }
+}
+
+/// Asks for a paid video every ten seconds, as Google's guide does, until it is here or the time
+/// is up, and says how that went. `ok` only when the video is in the project.
+fn fetch_and_report(
+    vault: &StudioVault,
+    ledger: &mut Ledger,
+    slug: &ProjectSlug,
+    mut job: PaidJob,
+    wait_sec: u64,
+) -> serde_json::Value {
+    let project_dir = vault.project_dir(slug);
+    let output = job.output.clone();
+    let mut seq = None;
+    let mut enter = |sha256, probe: &str| {
+        enter_paid_video(vault, ledger, slug, &output, sha256, probe)
+            .map(|entered| seq = Some(entered))
+            .map_err(|err| err.to_string())
+    };
+    let started = std::time::Instant::now();
+    let wait = std::time::Duration::from_secs(wait_sec);
+    let result = loop {
+        let result = fetch_paid_video(&project_dir, &mut job, &mut enter);
+        let left = wait.saturating_sub(started.elapsed());
+        if !matches!(result, Ok(VeoFetch::Later(_))) || left.is_zero() {
+            break result;
+        }
+        std::thread::sleep(left.min(std::time::Duration::from_secs(10)));
+    };
+    let error = match result {
+        Ok(VeoFetch::Saved) => {
+            return serde_json::json!({
+                "ok": true,
+                "status": "promoted",
+                "ledger_seq": seq,
+                "sha256": job.video_sha256,
+                "path": project_dir.join(&job.output),
+            });
+        }
+        Ok(VeoFetch::Later(trouble)) => trouble,
+        Ok(VeoFetch::Failed) => None,
+        Err(err) => Some(err.to_string()),
+    };
+    serde_json::json!({
+        "ok": false,
+        "status": if job.is_open() { "paid_not_fetched" } else { "no_video" },
+        "message": job.status_text(),
+        "error": error,
+        "shot_id": job.shot_id,
+        "approval_id": job.approval_id,
+        "operation_name": job.operation_name,
+        "record": job.record_path(&project_dir),
+        "next_step": job.is_open().then(|| {
+            format!("Do not pay again. Run `clipnic flow fetch --slug {slug}`, which costs nothing.")
+        }),
+    })
+}
+
+/// Enters a saved video in the ledger. Doing so again changes nothing but the event list.
+fn enter_paid_video(
+    vault: &StudioVault,
+    ledger: &mut Ledger,
+    slug: &ProjectSlug,
+    output: &str,
+    sha256: vh_core::ArtifactHash,
+    probe: &str,
+) -> Result<i64> {
+    let seq = ledger.record_promoted_artifact(
+        slug,
+        sha256,
+        output,
+        "flow-veo-api",
+        probe,
+        "Director (Veo API)",
+        &ClientRequestId::generate(),
+    )?;
+    let proj = ledger.get_project(slug)?;
+    let arts = ledger.list_artifacts(slug)?;
+    let revs = ledger.list_reviews(slug)?;
+    vault.project_obsidian_view(&proj, &arts, &revs)?;
+    Ok(seq)
 }
 
 pub fn handle_cache(vault: &StudioVault, action: CacheAction) -> Result<()> {

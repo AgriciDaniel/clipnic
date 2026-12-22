@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use vh_core::proc::{drain_pipe_bounded, kill_process_group_and_reap};
 use vh_core::{ArtifactHash, ConfinedPath};
-use vh_media::{MediaError, promote_atomic, reject_url_or_symlink, verify_full_decode};
+use vh_media::{MediaError, promote_atomic, reject_url_or_symlink, verify_full_decode, verify_outside_media};
 
 const POLISH_QUICK_TIMEOUT: Duration = Duration::from_secs(30);
 const POLISH_ANALYSIS_TIMEOUT: Duration = Duration::from_secs(120);
@@ -973,7 +973,7 @@ pub fn burn_in_ass_captions(
         });
     }
 
-    let decoded = match verify_full_decode(&staged) {
+    let decoded = match verify_outside_media(&staged, &|| false) {
         Ok(d) => d,
         Err(e) => {
             let _ = std::fs::remove_file(&staged);

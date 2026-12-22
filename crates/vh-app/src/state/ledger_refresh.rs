@@ -53,6 +53,7 @@ pub(super) struct Project {
     annotations: Vec<FrameAnnotation>,
     artifacts: Vec<ArtifactRecord>,
     approvals: Vec<ApprovalRecord>,
+    approval_shots: HashMap<String, String>,
     reviews: Vec<ReviewRecord>,
     questions: Vec<AgentQuestionRecord>,
     files: Vec<VaultFileEntry>,
@@ -62,6 +63,97 @@ pub(super) struct Project {
     baseline: Baseline,
     media: Media,
     overlays: Vec<ChatMediaRef>,
+}
+
+/// Most characters of a prompt shown on an approval card.
+const MAX_CARD_PROMPT: usize = 600;
+
+/// What became of an approved spend request for a Flow shot, in words for the approval card.
+/// `None` when nothing was sent for it.
+fn paid_card_text(
+    jobs: &vh_codefilm::PaidJobs,
+    apr: &ApprovalRecord,
+) -> Option<String> {
+    if apr.action_class != vh_core::ActionClass::Spend || apr.consumed_at.is_none() {
+        return None;
+    }
+    jobs.jobs
+        .iter()
+        .find(|job| job.approval_id == apr.approval_id)
+        .map(vh_codefilm::PaidJob::status_text)
+        .or_else(|| {
+            let some = !jobs.unreadable.is_empty();
+            some.then(|| "A record of a paid call in flow/paid cannot be read.".to_owned())
+        })
+}
+
+/// What a waiting spend request for a Flow shot would pay for, in words for the approval card.
+///
+/// Contract: the length, format and prompt shown are the ones the approval is bound to. If they
+/// cannot be shown, because the shot changed or cannot be read, the card says so. Text that is cut
+/// says how much is missing, and hidden characters are shown as marks. While the paid call is
+/// switched off, the card says that first. `None` for any other request.
+fn spend_card_text(project_dir: &Path, apr: &ApprovalRecord) -> Option<String> {
+    let subject = spend_subject_text(project_dir, apr)?;
+    Some(match vh_core::paid_video::why_off() {
+        Some(why) => format!("{why}\n{subject}"),
+        None => subject,
+    })
+}
+
+fn spend_subject_text(project_dir: &Path, apr: &ApprovalRecord) -> Option<String> {
+    if apr.action_class != vh_core::ActionClass::Spend
+        || apr.human_decision != vh_core::ApprovalDecision::Pending
+    {
+        return None;
+    }
+    let (slug, target) = (&apr.project_slug, &apr.target);
+    let Some(shot) = vh_codefilm::flow_shot_for_target(project_dir, slug, target) else {
+        // A request bound to a shot has a hash of its own. The shot can come back after the click.
+        let bound = apr.action_hash != vh_core::action_hash_for(apr.action_class, slug, target);
+        return (bound || target.starts_with("flow:")).then(|| {
+            "The shot this would pay for cannot be read, so its prompt is not shown. \
+             Do not approve it until the prompt is here."
+                .to_owned()
+        });
+    };
+    if vh_codefilm::flow_shot_action_hash(slug, target, &shot).ok() != Some(apr.action_hash) {
+        let mut text = "This request does not match the shot as it is now. The shot was edited, \
+                        or the request is older than the shot list or this version of Clipnic. \
+                        Approving it will not pay for the shot."
+            .to_owned();
+        if vh_core::paid_video::why_off().is_none() {
+            text.push_str(" Ask for a new request.");
+        }
+        return Some(text);
+    }
+    if !vh_codefilm::can_be_paid_for(&shot) {
+        return Some(
+            "This shot has no prompt, or a length or format that Veo does not accept. \
+             Approving it will not pay for anything."
+                .to_owned(),
+        );
+    }
+    let cut = |text: &str| {
+        let shown = vh_ledger::show_hidden(text);
+        let more = shown.chars().count().saturating_sub(MAX_CARD_PROMPT);
+        if more == 0 {
+            return shown;
+        }
+        let start: String = shown.chars().take(MAX_CARD_PROMPT).collect();
+        format!("{start}... (cut: {more} more characters in flow/shots.json)")
+    };
+    let mut text = format!(
+        "{} seconds, {}. Prompt: {}",
+        shot.duration_sec,
+        shot.aspect_ratio,
+        cut(&shot.prompt)
+    );
+    if !shot.negative_prompt.trim().is_empty() {
+        text.push_str("\nLeave out: ");
+        text.push_str(&cut(&shot.negative_prompt));
+    }
+    Some(text)
 }
 
 #[derive(PartialEq)]
@@ -187,6 +279,7 @@ impl StudioApp {
             self.annotations.clear();
             self.artifacts.clear();
             self.approvals.clear();
+            self.approval_shots.clear();
             self.reviews.clear();
             self.questions.clear();
             self.project_files.clear();
@@ -409,6 +502,7 @@ impl StudioApp {
         self.annotations = project.annotations;
         self.artifacts = project.artifacts;
         self.approvals = project.approvals;
+        self.approval_shots = project.approval_shots;
         self.reviews = project.reviews;
         self.questions = project.questions;
         self.project_files = project.files;
@@ -586,13 +680,23 @@ impl Project {
         } else {
             Vec::new()
         };
+        let approvals = ledger.list_approvals(slug).unwrap_or_default();
+        let paid = vh_codefilm::read_paid_jobs(&root).unwrap_or_default();
+        let approval_shots = approvals
+            .iter()
+            .filter_map(|a| {
+                let text = spend_card_text(&root, a).or_else(|| paid_card_text(&paid, a))?;
+                Some((a.approval_id.clone(), text))
+            })
+            .collect();
         Self {
             media,
             overlays,
             scenes: ledger.list_scene_cards(slug).unwrap_or_default(),
             annotations: ledger.list_annotations(slug).unwrap_or_default(),
             artifacts,
-            approvals: ledger.list_approvals(slug).unwrap_or_default(),
+            approvals,
+            approval_shots,
             reviews: ledger.list_reviews(slug).unwrap_or_default(),
             questions: ledger.list_questions(slug).unwrap_or_default(),
             files: vault.scan_project_files(slug).unwrap_or_default(),
@@ -882,6 +986,26 @@ exit 0
         });
     }
 
+    /// Ticks for as long as filmstrips or a refresh are being worked on. The limit is only for work
+    /// that never ends: a busy machine makes a strip later, not wrong.
+    fn tick_until_filmstrip(app: &mut StudioApp, clip_id: &str, missing: &str) {
+        let limit = Instant::now() + Duration::from_secs(300);
+        loop {
+            assert!(Instant::now() < limit, "{missing}: the worker is stuck");
+            // Read before the tick: the last thing the worker does is to send the strip.
+            let working = app.jobs.filmstrips_running() || app.refreshing();
+            app.tick_background();
+            if app.clip_filmstrips.contains_key(clip_id) {
+                return;
+            }
+            assert!(
+                working || app.jobs.filmstrips_running() || app.refreshing(),
+                "{missing}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[gpui::test]
     fn media_queue_stale_filmstrip_on_live_file_overwrite(cx: &mut gpui::TestAppContext) {
         let (view, win, vault, _tmp) = open_media_app(cx);
@@ -916,12 +1040,7 @@ exit 0
             .clip_id
             .clone();
 
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !app.clip_filmstrips.contains_key(&clip_id) {
-            app.tick_background();
-            assert!(Instant::now() < deadline, "initial red filmstrip never arrived");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        tick_until_filmstrip(app, &clip_id, "initial red filmstrip never arrived");
         let first_tile = app.clip_filmstrips[&clip_id][0].clone();
 
         // Overwrite inputs/shot1.mp4 in place with a 1s BLUE video (same path, same duration).
@@ -957,12 +1076,7 @@ exit 0
             label: "shot1.mp4".into(),
         });
         app.tick_background();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !app.clip_filmstrips.contains_key(&clip_id) {
-            app.tick_background();
-            assert!(Instant::now() < deadline, "refreshed filmstrip never arrived");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        tick_until_filmstrip(app, &clip_id, "refreshed filmstrip never arrived");
         let second_tile = app.clip_filmstrips[&clip_id][0].clone();
         app.flush_timeline_saves();
 

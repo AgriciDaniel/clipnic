@@ -287,6 +287,12 @@ fn h8_only_stale_sockets_are_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ipc");
     drop(UnixListener::bind(&path).unwrap());
+    // A process started by another test holds a copy of the listener until it runs its program.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while UnixStream::connect(&path).is_ok() {
+        assert!(std::time::Instant::now() < limit, "the closed listener still answers");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let _replacement = bind_secure_socket(&path).unwrap();
     UnixStream::connect(&path).unwrap();
 

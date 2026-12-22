@@ -813,6 +813,43 @@ pub fn render_quality_inspector_panel(
     scrollable_pane("ins-quality-scroll", content).into_any_element()
 }
 
+/// The line on an approval card that says why an action approved before needs a new approval.
+pub(crate) fn asks_again_line(
+    apr: &vh_ledger::ApprovalRecord,
+    app: &StudioApp,
+    p: Palette,
+) -> Option<Div> {
+    let reason = apr.asks_again_because(&app.approvals)?;
+    let id = apr.approval_id.clone();
+    Some(
+        div()
+            .debug_selector(move || format!("asks-again-{id}"))
+            .text_size(px(11.0))
+            .text_color(p.text)
+            .child(reason),
+    )
+}
+
+/// What a waiting spend request would pay for (length, format and prompt of the shot), or what
+/// became of the call that an approved one paid for.
+pub(crate) fn spend_subject(
+    apr: &vh_ledger::ApprovalRecord,
+    app: &StudioApp,
+    p: Palette,
+) -> Option<Div> {
+    let text = app.approval_shots.get(&apr.approval_id)?.clone();
+    let id = apr.approval_id.clone();
+    Some(
+        div()
+            .debug_selector(move || format!("spend-subject-{id}"))
+            .w_full()
+            .min_w_0()
+            .text_size(px(11.0))
+            .text_color(p.text)
+            .child(text),
+    )
+}
+
 /// Compact Lifecycle Gates, Open Agent Decisions, and Approvals panel inside `Studio -> Edit`.
 pub fn render_gates_inspector_panel(
     app: &StudioApp,
@@ -1087,6 +1124,10 @@ pub fn render_gates_inspector_panel(
                                             apr.action_hash.short_hex()
                                         )),
                                 )
+                                .when(apr.human_decision == ApprovalDecision::Pending, |el| {
+                                    el.children(asks_again_line(apr, app, p))
+                                })
+                                .children(spend_subject(apr, app, p))
                                 .when(apr.human_decision == ApprovalDecision::Pending, |el| {
                                     el.child(
                                         div()

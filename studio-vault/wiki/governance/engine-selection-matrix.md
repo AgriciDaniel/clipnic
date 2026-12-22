@@ -2,7 +2,7 @@
 type: "note"
 title: "Video Engine Selection Matrix"
 created: "2026-12-14"
-updated: "2026-12-20"
+updated: "2026-12-22"
 status: "active"
 confidence: "practitioner"
 tags: ["governance", "routing", "deliverable"]
@@ -19,7 +19,7 @@ Choose engines to serve one coherent visual world in `work/STYLE.md`, never to s
 |---|---|---|
 | **One Visual World, Fewest Engines** | Define one shared visual world in `work/STYLE.md` (fonts, palette, wordmark, motion feel, what to avoid) and use the fewest engines that serve the storyboard. Add a second engine only when a shot's real carrier requires it. | Every shot agent receives `work/STYLE.md` whole; final check flags style drift across shots |
 | **Design Brain Real Carrier Gate (`src-13`)** | Every shot declares a concrete `VisualCarrierKind` (`RealFootage`, `RealProductCapture`, `Real21stUiComponent`, `CinemaHeroPlate`, `RealDataGraphic`, `IntentionalKineticType`, `MixedMediaCutaway`) and 1-sentence `design_brain_justification` | Hard-rejects missing `carrier_source_path`, synthetic sine waves, floating 3D cards in empty grey rooms, particle fields, purple gradients, neon glow, and placeholder diagrams |
-| **Physical `CameraOpticsSpec` & `$0`-First Ladder** | Lock `camera_body`, `lens_mm`, `aperture`, one of 11 mechanical `camera_motion` presets, `lighting_world`, and `mixed_media_pass`; source real footage -> real UI capture -> `$0` `agy` plate -> Tier 0 archives before approval-gated Veo 3.1 (`src-14`, `src-20`) | `clipnic director plan-shots` compiles native optics prompts/curves per engine; `clipnic director assemble` builds one `vh-edl` `work/timeline.json` |
+| **Physical `CameraOpticsSpec` & `$0`-First Ladder** | Lock `camera_body`, `lens_mm`, `aperture`, one of 11 mechanical `camera_motion` presets, `lighting_world`, and `mixed_media_pass`; source real footage -> real UI capture -> `$0` `agy` plate -> Tier 0 archives before an imported clip made elsewhere from an offline Google Flow plan (`src-14`, `src-20`) | `clipnic director plan-shots` compiles native optics prompts/curves per engine; `clipnic director assemble` builds one `vh-edl` `work/timeline.json` |
 
 ## Tier 1: Main Creation Suite (Huashu Best One)
 All Tier 1 creation engines share the locally hardened English-upgraded runtime under `~/.local/share/clipnic/engines/`, unified Python venv `~/.local/share/clipnic/venvs/huashu-suite/`, and shared Node tree `~/.local/share/clipnic/node/huashu-node-modules/`.
@@ -40,7 +40,7 @@ All Tier 1 creation engines share the locally hardened English-upgraded runtime 
 | Fast motion graphics, kinetic type, shaders, data | `fframes` (Rust, `src-04`) | >30x faster native Rust + Skia Vulkan / tiny-skia + MIT licence | SVG/Skia model, not HTML/CSS DOM |
 | SaaS product demos, React UI mockups, `21st` video | `remotion-21st` (`src-01`, `src-05`) | Direct reuse of `21st.dev/community/video` + React/Tailwind + Zod | Slower Chromium render; check Remotion licence (`src-03`) |
 | Local procedural sound design, stings, and audio critic | `earshot` (`src-22`) | 100% local CPU procedural SFX (922 `make` sounds, 252 film bank sounds, 99 cookbook recipes) + optional CLAP/AST `describe` | Install strictly from pinned GitHub commit (never PyPI `earshot`) |
-| Generative cinema B-roll and hero video shots | `google-flow` (`src-14`) | Deterministic offline preflight (`flow_project.py`, `flow_studio.py`, `review_clip.py`, `lint_vault.py`) before approved Veo generation | Paid credits; requires explicit per-job operator approval before spend |
+| Generative cinema B-roll and hero video shots | `google-flow` (`src-14`) | Deterministic offline preflight (`flow_project.py`, `flow_studio.py`, `review_clip.py`, `lint_vault.py`) then import of a clip that a person makes in Google Flow or elsewhere | Clipnic's paid Veo call is switched off: Google shut its model down on 22 October 2026, so Clipnic refuses it and nothing is charged. Credits in Google Flow are the person's own to spend |
 | Reference video forensics + original motion remake | `rea-video` + `reanimate` SSIM loop (`src-15`, `src-16`) | Decomposes reference beats into fenced `VIDEO.md`, then iterates Huashu/FFrames/Remotion via `motion-diff-strip.png` | Must never copy copyrighted logos, text, or frames verbatim |
 | Mathematical LaTeX / Haskell SVG morphing (rare) | `reanimate/reanimate` Haskell (`src-17`, opt-in) | BSD-3-Clause Haskell SVG/LaTeX primitives | ~3 GB GHC/LaTeX footprint and slow cold builds; default to Rust `FFrames` |
 | Archival documentary assembly + multi-scene pacing | `documentary-scene-director` + `hybrid` (`src-19`, `src-20`) | Tier 0 zero-key open archives (`Wikimedia`/`Archive.org`/`NASA`/`Mixkit`), VOICE/MUSIC/SOUNDS lanes, `studio_look_at_shot` | Requires `ATTRIBUTIONS.md` + `AssetRightsRecord` on every archival asset |

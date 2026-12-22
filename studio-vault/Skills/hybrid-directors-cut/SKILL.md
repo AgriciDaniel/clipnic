@@ -3,7 +3,7 @@ name: "hybrid-directors-cut"
 category: "orchestration"
 engine: "hybrid"
 status: "active"
-updated: "2026-12-15"
+updated: "2026-12-22"
 keywords: ["hybrid-directors-cut", "hybrid", "director", "directors-cut", "mixed-media", "camera-optics", "higgsfield", "shot-by-shot", "launch-film", "promo-video", "21st-remotion-huashu", "anti-slop"]
 description: "Direct shot-by-shot multi-engine hybrid films combining real product captures, Remotion + 21st.dev UI, Huashu Motion kinetic/alpha overlays, Huashu Art mixed-media cutaways, FFrames/Huashu Design data graphics, physical CameraOpticsSpec presets, Earshot SFX, and Design Brain anti-slop carrier gates on one vh-edl timeline."
 ---
@@ -25,13 +25,13 @@ Every shot in `work/storyboard.json` follows [[Design Craft/techniques/art-direc
    2. Real product UI captures (`RealProductCapture`) or CaMeL-scanned `21st.dev` UI components (`Real21stUiComponent`)
    3. `$0` `agy` (Google AI Ultra) hero plates directed with `CameraOpticsSpec` and animated via restrained 2.5D parallax/Ken Burns (`CinemaHeroPlate`)
    4. Tier 0 zero-key open archives (`Wikimedia`, `Archive.org`, `NASA`, `Mixkit`, logged in `ATTRIBUTIONS.md` and `AssetRightsRecord`)
-   5. Approval-gated Google Flow / Veo 3.1 only when physical/human generative motion is essential and only after a single-use `spend` approval in `vh-ledger`.
+   5. Only when physical/human generative motion is essential: plan the shot offline for Google Flow (`Skills/video-google-flow/SKILL.md`) and import the clip that a person makes there or elsewhere. Clipnic's paid Veo call is switched off: Google shut its model down on 22 October 2026, so Clipnic refuses it and nothing is charged.
 
 ## One Visual World, Fewest Engines
 
 Every film defines one shared visual world in `work/STYLE.md` (fonts, palette, wordmark, motion feel, what to avoid). Every shot agent receives `work/STYLE.md` whole. Use the fewest engines that serve the storyboard, and add another engine only when a shot's real carrier calls for it:
 
-- **Hook / Human / Cinema Plate:** `TalkingHead` (`vh-polish`) or `$0` `agy` Nano Banana plate (or gated Google Flow Veo 3.1) for physical grounding.
+- **Hook / Human / Cinema Plate:** `TalkingHead` (`vh-polish`) or `$0` `agy` Nano Banana plate (or an imported clip made elsewhere) for physical grounding.
 - **Real Product UI / Live Demo:** Real screen capture (`footage`) or `Remotion21st` (`Skills/remotion-21st-video/SKILL.md`) mounting real captures or vetted `21st.dev` components with real data.
 - **Kinetic Titles & Transparent Alpha Overlays (`V2`):** `HuashuMotion` (`Skills/huashu-launch-film/SKILL.md`, `--transparent` / `--alpha` WebM or ProRes 4444) layered cleanly on top of real UI or cinema shots.
 - **Editorial / Painterly Cutaways (`1.5s` to `4s`, only if they fit `work/STYLE.md`):** `HuashuArtMotion` (`Skills/huashu-art-motion-director/SKILL.md`).

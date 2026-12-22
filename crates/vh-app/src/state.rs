@@ -1139,6 +1139,8 @@ pub struct StudioApp {
     pub annotations: Vec<FrameAnnotation>,
     pub artifacts: Vec<ArtifactRecord>,
     pub approvals: Vec<ApprovalRecord>,
+    /// What each waiting spend request would pay for, by approval id.
+    pub approval_shots: HashMap<String, String>,
     pub reviews: Vec<ReviewRecord>,
     pub questions: Vec<AgentQuestionRecord>,
     pub project_files: Vec<VaultFileEntry>,
@@ -1826,6 +1828,7 @@ impl StudioApp {
             annotations: Vec::new(),
             artifacts: Vec::new(),
             approvals: Vec::new(),
+            approval_shots: HashMap::new(),
             reviews: Vec::new(),
             questions: Vec::new(),
             project_files: Vec::new(),
@@ -8509,15 +8512,24 @@ impl StudioApp {
     }
 
     /// The only place an approval can be granted: a person clicking in the Clipnic window.
+    /// Contract: the decision is recorded, or the person is told that it was not.
     pub fn decide_approval(&mut self, approval_id: &str, decision: ApprovalDecision) {
-        if let Ok(mut ledger) = Ledger::open(&self.vault.ledger_path()) {
-            let _ = ledger.decide_approval(
+        let result = Ledger::open(&self.vault.ledger_path()).and_then(|mut ledger| {
+            ledger.decide_approval(
                 approval_id,
                 decision,
                 vh_core::DecisionChannel::StudioUi,
                 &ClientRequestId::generate(),
-            );
-            self.event_bus.notify_change();
+            )
+        });
+        match result {
+            Ok(()) => {
+                self.event_bus.notify_change();
+            }
+            Err(vh_ledger::LedgerError::PolicyDenied { reason, .. }) => {
+                self.show_notice(format!("Your decision was not recorded: {reason}"));
+            }
+            Err(_) => self.show_notice("Your decision was not recorded. Try again."),
         }
         self.refresh_from_ledger();
     }
@@ -16297,10 +16309,10 @@ mod work_safety_tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
     use vh_core::{
-        AgentId, ConversationId, EngineKind, ExecutionMode, MessageId, ReasoningEffort,
-        ToolStepRecord,
+        AgentId, ApprovalDecision, ClientRequestId, ConversationId, EngineKind, ExecutionMode,
+        MessageId, ProjectSlug, ReasoningEffort, ToolStepRecord,
     };
-    use vh_ledger::ConversationRecord;
+    use vh_ledger::{ConversationRecord, Ledger};
     use vh_mcp::StudioEventBus;
     use vh_vault::StudioVault;
 
@@ -16545,32 +16557,14 @@ mod work_safety_tests {
             app.production_last_poll = Some(Instant::now());
             slug
         });
-        // Wait for startup background jobs (portraits, doctor, fallback scan, scorecard) to finish
-        // so the only job event under test is ProductionRead.
-        let settle_deadline = Instant::now() + Duration::from_secs(10);
-        let mut quiet_ticks = 0u32;
-        while quiet_ticks < 3 {
-            let busy = view.update_in(win, |app, _, _| {
-                app.production_last_poll = Some(Instant::now());
-                let dirty = app.tick_background();
-                dirty
-                    || app.refreshing()
-                    || !app.scorecard_jobs.is_empty()
-                    || app.has_active_background_work()
-            });
-            if busy {
-                quiet_ticks = 0;
-            } else {
-                quiet_ticks += 1;
-            }
-            assert!(
-                Instant::now() < settle_deadline,
-                "startup jobs did not settle"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
         view.update_in(win, |app, _, _| {
             app.production_last_poll = Some(Instant::now());
+            app.tick_background();
+            // Startup jobs (portraits, doctor, fallback scan, scorecard, listing) report to these.
+            // With new ones, the only job event left is the ProductionRead under test.
+            app.jobs = crate::jobs::JobQueue::new();
+            app.refresh = super::ledger_refresh::Refresh::default();
+            app.scorecard_jobs.clear();
 
             // Unchanged None -> None production poll must not mark the view dirty.
             app.jobs
@@ -16709,6 +16703,21 @@ mod work_safety_tests {
         );
     }
 
+    /// Ticks until every queued timeline save has landed, and says whether a tick changed the
+    /// view. Each round waits for the writer thread and not for a clock, so a slow disk only
+    /// makes it later.
+    fn poll_saves(app: &mut StudioApp) -> bool {
+        let mut dirty = false;
+        for _ in 0..20 {
+            app.timeline_saver.flush_barrier();
+            dirty |= app.tick_background();
+            if !app.timeline_saver.has_pending() {
+                return dirty;
+            }
+        }
+        panic!("timeline saves are still queued after 20 rounds of the writer");
+    }
+
     #[gpui::test]
     fn w5_timeline_save_off_ui_thread_ordered_with_banner(cx: &mut gpui::TestAppContext) {
         let read_thread_wchar = || -> u64 {
@@ -16751,21 +16760,11 @@ mod work_safety_tests {
                 app.save_timeline(&slug);
             }
             // Wait until all queued saves complete via background polling.
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                app.tick_background();
-                if !app.has_active_background_work()
-                    && let Ok(Some(saved)) = vh_timeline::TimelineHistory::load_if_exists(&root)
-                    && saved.current.timeline.title == "Revision 8"
-                {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "latest timeline save never landed"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            poll_saves(app);
+            let landed = vh_timeline::TimelineHistory::load_if_exists(&root)
+                .unwrap()
+                .expect("saved timeline");
+            assert_eq!(landed.current.timeline.title, "Revision 8");
             // Verify strict ordering: even after flushing, earlier revisions never overwrite Revision 8.
             app.flush_timeline_saves();
             let final_saved = vh_timeline::TimelineHistory::load_if_exists(&root)
@@ -16780,18 +16779,8 @@ mod work_safety_tests {
             std::fs::rename(&file, file.with_extension("bak")).unwrap();
             std::fs::create_dir(&file).unwrap();
             app.timeline_add_clip("inputs/fail.mp4".into(), "fail".into(), 1_000);
-            let fail_deadline = Instant::now() + Duration::from_secs(10);
-            let mut saw_dirty = false;
-            while app.timeline_warning.is_none() {
-                saw_dirty |= app.tick_background();
-                assert!(
-                    Instant::now() < fail_deadline,
-                    "failure banner never appeared"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            }
             assert!(
-                saw_dirty,
+                poll_saves(app),
                 "failed async save must mark view dirty to show banner"
             );
             assert!(
@@ -16805,12 +16794,8 @@ mod work_safety_tests {
             std::fs::remove_dir(&file).unwrap();
             std::fs::rename(file.with_extension("bak"), &file).unwrap();
             app.save_timeline(&slug);
-            let ok_deadline = Instant::now() + Duration::from_secs(10);
-            while app.timeline_warning.is_some() {
-                app.tick_background();
-                assert!(Instant::now() < ok_deadline, "failure banner never cleared");
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            poll_saves(app);
+            assert_eq!(app.timeline_warning, None, "failure banner never cleared");
             app.flush_timeline_saves();
 
             // Verify external concurrent edit still triggers H2/H3 conflict detection and banner.
@@ -18267,9 +18252,8 @@ mod work_safety_tests {
                 app.export_handle.clone().unwrap(),
             )
         });
-        let deadline = Instant::now() + Duration::from_secs(30);
         while export_ffmpeg_for_dir(&deliverables).is_empty() {
-            assert!(handle.running() && Instant::now() < deadline);
+            assert!(handle.running(), "the export ended before the window was closed");
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(win.simulate_close());
@@ -18350,7 +18334,7 @@ mod work_safety_tests {
             });
 
             // Wait for the cancelled worker to reap its child, drop staging, and post ExportCancelled.
-            tick_until(&view, win, &format!("cancel log {i}"), |app| {
+            tick_through_exports(&view, win, &format!("cancel log {i}"), |app| {
                 app.jobs
                     .recent_logs
                     .iter()
@@ -18384,7 +18368,7 @@ mod work_safety_tests {
                 assert!(app.export_in_progress);
             });
 
-            tick_until(&view, win, &format!("re-export {i}"), |app| {
+            tick_through_exports(&view, win, &format!("re-export {i}"), |app| {
                 !app.export_in_progress
             });
 
@@ -18504,7 +18488,7 @@ mod work_safety_tests {
             );
         });
 
-        tick_until(&view, win, "run N+1 finish", |app| !app.export_in_progress);
+        tick_through_exports(&view, win, "run N+1 finish", |app| !app.export_in_progress);
         view.update_in(win, |app, _, _| {
             assert!(app.export_result, "run N+1 failed: {:?}", app.export_error);
             let out = &app.last_exports[&slug];
@@ -19780,6 +19764,31 @@ mod work_safety_tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// Ticks until `done` holds, for as long as an export worker runs. The limit is only for one
+    /// that never ends: a busy machine makes an export later, not wrong.
+    fn tick_through_exports(
+        view: &gpui::Entity<StudioApp>,
+        cx_win: &mut gpui::VisualTestContext,
+        what: &str,
+        mut done: impl FnMut(&mut StudioApp) -> bool,
+    ) {
+        let limit = Instant::now() + Duration::from_secs(600);
+        loop {
+            assert!(Instant::now() < limit, "{what}: the export is stuck");
+            // Read before the tick: the last thing a worker does is to send its result.
+            let ended = view.read_with(cx_win, |app, _| !app.jobs.exports_running());
+            let ok = view.update_in(cx_win, |app, _w, _cx| {
+                app.tick_background();
+                done(app)
+            });
+            if ok {
+                return;
+            }
+            assert!(!ended, "{what}: the export ended without it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Ticks until `done` holds, re-polling the production file at once each time.
     fn tick_until(
         view: &gpui::Entity<StudioApp>,
@@ -20463,6 +20472,237 @@ mod work_safety_tests {
             41,
             "the full page uses the same rows"
         );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Requests approval for `target`, bound to `content`, as the MCP server or CLI does.
+    fn request_spend(vault: &StudioVault, slug: &ProjectSlug, target: &str, content: &[u8]) -> String {
+        Ledger::open(&vault.ledger_path())
+            .expect("ledger")
+            .request_approval(
+                slug,
+                vh_core::ActionClass::Spend,
+                vh_core::ArtifactHash::of_slice(content),
+                target,
+                "$1.00",
+                "one clip",
+                "delete",
+                600,
+                &ClientRequestId::generate(),
+            )
+            .expect("request")
+            .approval_id
+    }
+
+    #[gpui::test]
+    fn spend_card_shows_the_prompt_it_would_pay_for(cx: &mut gpui::TestAppContext) {
+        let (view, cx_win, vault, tmp) = open_app(cx);
+        let slug = view.update_in(cx_win, |app, _w, _cx| {
+            app.create_new_project();
+            app.selected_slug.clone().expect("project")
+        });
+        let root = vault.project_dir(&slug);
+        let list = vh_codefilm::init_flow_manifest(&root, "Demo", &[]).expect("shots");
+        let set_prompt = |prompt: &str| {
+            let raw = std::fs::read_to_string(&list).expect("read");
+            let mut shots: serde_json::Value = serde_json::from_str(&raw).expect("json");
+            shots["shots"][0]["prompt"] = prompt.into();
+            shots["shots"][0]["duration_sec"] = 8.into();
+            shots["shots"][0]["negative_prompt"] = format!("people\u{202e}{}", "x".repeat(700)).into();
+            std::fs::write(&list, shots.to_string()).expect("write");
+        };
+        // The end of a long prompt is where a surprise would hide, so the cut must be visible.
+        // A direction mark could turn the text around, so it must show.
+        set_prompt(&format!("A calm lake\u{202e} at dawn. {}LAST WORDS", "slow pan ".repeat(80)));
+        let target = "shot-01";
+        let spend = vh_core::ActionClass::Spend;
+        let hash = vh_codefilm::approval_action_hash(&root, spend, &slug, target);
+        let request = |hash| {
+            Ledger::open(&vault.ledger_path())
+                .expect("ledger")
+                .request_approval(
+                    &slug,
+                    spend,
+                    hash,
+                    target,
+                    "$1.00",
+                    "one clip",
+                    "delete",
+                    600,
+                    &ClientRequestId::generate(),
+                )
+                .expect("request")
+                .approval_id
+        };
+        let id = request(hash);
+        let read = |cx_win: &mut gpui::VisualTestContext, id: &str| {
+            view.update_in(cx_win, |app, _w, _cx| {
+                app.refresh_from_ledger();
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while app.refreshing() {
+                    assert!(Instant::now() < deadline, "refresh");
+                    app.poll_refresh();
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                let text = app.approval_shots.get(id).cloned().expect("card text");
+                if let Some(why) = vh_core::paid_video::why_off() {
+                    assert!(text.starts_with(&why), "the card says first that the call is off: {text}");
+                    assert!(!text.contains("new request"), "{text}");
+                }
+                text
+            })
+        };
+        let read_card = |cx_win: &mut gpui::VisualTestContext| read(cx_win, &id);
+        let text = read_card(cx_win);
+        assert!(text.contains("8 seconds, 16:9. Prompt: A calm lake\u{fffd} at dawn."), "{text}");
+        assert!(!text.contains("LAST WORDS"), "{text}");
+        assert!(text.contains("... (cut: 152 more characters in flow/shots.json)"), "{text}");
+        let (_, leave_out) = text.split_once("\nLeave out: ").expect("negative prompt");
+        assert!(leave_out.starts_with("people\u{fffd}"), "{text}");
+        assert!(leave_out.ends_with("... (cut: 107 more characters in flow/shots.json)"), "{text}");
+        let selector: &'static str = Box::leak(format!("spend-subject-{id}").into_boxed_str());
+        view.update_in(cx_win, |app, _w, _cx| app.show_inspector(super::InspectorTab::Gates));
+        for details in [None, Some(crate::views::status_bar::Details::History)] {
+            view.update_in(cx_win, |app, _w, _cx| app.shell.details = details);
+            draw(cx_win);
+            let bounds = cx_win.debug_bounds(selector).expect("prompt on the card");
+            assert!(
+                bounds.size.height > gpui::px(40.0),
+                "a long prompt wraps instead of being cut off: {bounds:?}"
+            );
+        }
+        set_prompt("Something else");
+        let text = read_card(cx_win);
+        assert!(text.contains("does not match the shot as it is now"), "{text}");
+        assert!(!text.contains("Something else"), "{text}");
+        // Whoever can hide the shot from the card can bring it back after the click.
+        let good = std::fs::read_to_string(&list).expect("read");
+        for hidden in ["{", &good.replace("shot-01", "shot-99")] {
+            std::fs::write(&list, hidden).expect("write");
+            let text = read_card(cx_win);
+            assert!(text.contains("Do not approve it"), "{text}");
+        }
+        std::fs::remove_file(&list).expect("remove");
+        assert!(read_card(cx_win).contains("Do not approve it"));
+        // The format is text from the same file, so it must not be able to pose as the prompt.
+        std::fs::write(&list, good.replace("16:9", "16:9\u{202e}. Prompt: a calm lake")).expect("write");
+        let posing = request(vh_codefilm::approval_action_hash(&root, spend, &slug, target));
+        let text = read(cx_win, &posing);
+        assert!(text.contains("Veo does not accept") && !text.contains("a calm lake"), "{text}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn the_card_of_a_paid_shot_says_whether_the_video_is_here(cx: &mut gpui::TestAppContext) {
+        let (view, cx_win, vault, tmp) = open_app(cx);
+        let slug = view.update_in(cx_win, |app, _w, _cx| {
+            app.create_new_project();
+            app.selected_slug.clone().expect("project")
+        });
+        let id = request_spend(&vault, &slug, "shot-01", b"take");
+        let records = vault.project_dir(&slug).join("flow/paid");
+        std::fs::create_dir_all(&records).expect("folder");
+        let set_state = |state: &str| {
+            let job = serde_json::json!({
+                "id": "job-1", "state": state, "operation_name": "operations/a",
+                "shot_id": "shot-01", "approval_id": id, "request_hash": "",
+                "output": "deliverables/flow-api-shot-01.mp4", "answer_file": "deliverables/.vh-stage-veo-a.mp4",
+                "sent_at": jiff::Timestamp::now(), "answer": null,
+            });
+            std::fs::write(records.join("job-1.json"), job.to_string()).expect("record");
+        };
+        set_state("not-fetched");
+        let card = |cx_win: &mut gpui::VisualTestContext| {
+            view.update_in(cx_win, |app, _w, _cx| {
+                app.refresh_from_ledger();
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while app.refreshing() {
+                    assert!(Instant::now() < deadline, "refresh");
+                    app.poll_refresh();
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                app.approval_shots.get(&id).cloned().unwrap_or_default()
+            })
+        };
+        assert!(!card(cx_win).contains("Paid,"), "nothing is paid before the approval is used");
+        let mut ledger = Ledger::open(&vault.ledger_path()).expect("ledger");
+        let hash = ledger.get_approval(&id).expect("read").expect("approval").action_hash;
+        view.update_in(cx_win, |app, _w, _cx| {
+            app.decide_approval(&id, ApprovalDecision::Approved);
+        });
+        ledger
+            .authorize_and_consume(vh_core::ActionClass::Spend, hash, "shot-01", Some(&id))
+            .expect("consume");
+        let text = card(cx_win);
+        assert!(text.starts_with("Paid, video not fetched yet."), "{text}");
+        view.update_in(cx_win, |app, _w, _cx| {
+            app.show_inspector(super::InspectorTab::Gates);
+            app.shell.details = Some(crate::views::status_bar::Details::History);
+        });
+        draw(cx_win);
+        let selector: &'static str = Box::leak(format!("spend-subject-{id}").into_boxed_str());
+        assert!(cx_win.debug_bounds(selector).is_some(), "on the card of an approved request");
+        set_state("saved");
+        assert_eq!(card(cx_win), "Paid, video saved as deliverables/flow-api-shot-01.mp4.");
+        std::fs::write(records.join("job-1.json"), "{").expect("damage");
+        assert!(card(cx_win).contains("cannot be read"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn a_decision_that_was_not_recorded_is_reported(cx: &mut gpui::TestAppContext) {
+        let (view, cx_win, vault, tmp) = open_app(cx);
+        let slug = view.update_in(cx_win, |app, _w, _cx| {
+            app.create_new_project();
+            app.selected_slug.clone().expect("project")
+        });
+        let id = request_spend(&vault, &slug, "shot-01", b"take");
+        let decide = |cx_win: &mut gpui::VisualTestContext, decision| {
+            view.update_in(cx_win, |app, _w, _cx| {
+                app.status_notice = None;
+                app.decide_approval(&id, decision);
+                app.status_notice.clone()
+            })
+        };
+        assert_eq!(decide(cx_win, ApprovalDecision::Denied), None, "recorded");
+        let notice = decide(cx_win, ApprovalDecision::Approved).expect("a notice");
+        assert!(notice.contains("not recorded"), "{notice}");
+        assert!(notice.contains("already decided"), "{notice}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn approval_card_says_why_an_edited_shot_asks_again(cx: &mut gpui::TestAppContext) {
+        let (view, cx_win, vault, tmp) = open_app(cx);
+        let slug = view.update_in(cx_win, |app, _w, _cx| {
+            app.create_new_project();
+            app.selected_slug.clone().expect("project")
+        });
+        let first = request_spend(&vault, &slug, "shot-01", b"first take");
+        view.update_in(cx_win, |app, _w, _cx| {
+            app.decide_approval(&first, ApprovalDecision::Approved);
+        });
+        let edited = request_spend(&vault, &slug, "shot-01", b"edited take");
+        let other = request_spend(&vault, &slug, "shot-02", b"another shot");
+        view.update_in(cx_win, |app, _w, _cx| {
+            app.approvals = Ledger::open(&vault.ledger_path())
+                .expect("ledger")
+                .list_approvals(&slug)
+                .expect("approvals");
+            app.show_inspector(super::InspectorTab::Gates);
+        });
+        draw(cx_win);
+        let shown = |cx_win: &mut gpui::VisualTestContext, id: &str| {
+            let selector: &'static str = Box::leak(format!("asks-again-{id}").into_boxed_str());
+            cx_win.debug_bounds(selector).is_some()
+        };
+        // The card in Final check, then the same request in its history section.
+        for details in [None, Some(crate::views::status_bar::Details::History)] {
+            view.update_in(cx_win, |app, _w, _cx| app.shell.details = details);
+            draw(cx_win);
+            assert!(shown(cx_win, &edited), "the edited shot explains itself");
+            assert!(!shown(cx_win, &other), "a first request has nothing to explain");
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

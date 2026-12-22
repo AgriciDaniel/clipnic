@@ -211,7 +211,7 @@ impl DecisionChannel {
 }
 
 /// Typestate proof that a staged media file has passed full ffmpeg decode and SHA-256 hashing.
-/// Only `vh-media::verify_full_decode` constructs this value; atomic promotion consumes it.
+/// Only the decode checks in `vh-media` construct this value; atomic promotion consumes it.
 #[derive(Debug)]
 pub struct DecodedArtifact {
     staging_path: PathBuf,

@@ -121,6 +121,32 @@ pub struct ApprovalRecord {
     pub decided_by: Option<DecisionChannel>,
 }
 
+impl ApprovalRecord {
+    /// Why the person is asked for something they already approved, in words for the card.
+    ///
+    /// Contract: `Some` exactly when the last approval a person granted for this action class
+    /// and target covered other content than this request does. `newest_first` is the project's
+    /// list as [`Ledger::list_approvals`] returns it.
+    pub fn asks_again_because(&self, newest_first: &[Self]) -> Option<&'static str> {
+        let last = newest_first
+            .iter()
+            .skip_while(|a| a.approval_id != self.approval_id)
+            .skip(1)
+            .find(|a| {
+                a.human_decision == ApprovalDecision::Approved
+                    && a.project_slug == self.project_slug
+                    && a.action_class == self.action_class
+                    && a.target == self.target
+            })?;
+        // Approvals from 0.2.2 and earlier covered the target name only, so they say nothing about
+        // whether the content changed.
+        let name_only =
+            vh_core::action_hash_for(last.action_class, &last.project_slug, &last.target);
+        (last.action_hash != self.action_hash && last.action_hash != name_only)
+            .then_some("Asking again because this was edited after you approved it.")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewRecord {
     pub review_id: String,
@@ -326,6 +352,89 @@ fn init_connection(conn: &Connection) -> Result<(), LedgerError> {
 /// Refusal text for any approval not granted by a person in the Clipnic window.
 pub const HUMAN_ONLY_APPROVAL: &str =
     "approvals can only be granted by a person in the Clipnic window (Final check or Approvals)";
+
+/// Refusal text for a spend request that does not say what it may cost.
+pub const COST_REQUIRED: &str =
+    "a spend request must state its cost ceiling, so the person can see what they approve";
+
+/// Each character of `text`, and whether a person cannot see it or it changes how the text around
+/// it is shown: controls, invisible characters and text-direction marks. Joiners and variation
+/// marks are fine after a letter or sign that is not ASCII, where Persian, Hindi and emoji need
+/// them.
+fn mark_hidden(text: &str) -> impl Iterator<Item = (char, bool)> {
+    let mut prev = ' ';
+    text.chars().map(move |c| {
+        let joiner = |c| matches!(c, '\u{200c}' | '\u{200d}');
+        let needed = (joiner(c) || matches!(c, '\u{fe00}'..='\u{fe0f}'))
+            && !prev.is_ascii()
+            && prev != c
+            && !joiner(prev);
+        prev = c;
+        let hidden = c.is_control()
+            || matches!(c,
+                '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
+                | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}'
+                | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
+        (c, hidden && !needed)
+    })
+}
+
+fn hides_text(text: &str) -> bool {
+    mark_hidden(text).any(|(_, hidden)| hidden)
+}
+
+/// `text` on one line, with `\u{fffd}` in place of every character that would be hidden. For text
+/// that must be shown and cannot be refused, such as a prompt.
+pub fn show_hidden(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    mark_hidden(&line)
+        .map(|(c, hidden)| if hidden { '\u{fffd}' } else { c })
+        .collect()
+}
+
+/// Whether `text` holds three or more spaces in a row, enough to push the rest out of view.
+fn has_wide_gap(text: &str) -> bool {
+    let mut run = 0;
+    text.chars().any(|c| {
+        run = if c.is_whitespace() { run + 1 } else { 0 };
+        run > 2
+    })
+}
+
+/// Checks the text an approval card shows.
+///
+/// Contract: when this passes, a spend request states a cost, and the target and cost hold no
+/// known invisible or reordering character. Look-alike letters are not noticed.
+fn check_card_text(
+    action_class: ActionClass,
+    target: &str,
+    cost_ceiling: &str,
+    blast_radius: &str,
+) -> Result<(), LedgerError> {
+    let refuse = |reason: &str| {
+        Err(LedgerError::PolicyDenied {
+            action_class: action_class.as_str().to_owned(),
+            reason: reason.to_owned(),
+        })
+    };
+    if action_class == ActionClass::Spend && cost_ceiling.trim().is_empty() {
+        return refuse(COST_REQUIRED);
+    }
+    // The blast radius is free text in any language, so only marks that override the direction of
+    // the text beside it are refused there.
+    if hides_text(target)
+        || hides_text(cost_ceiling)
+        || has_wide_gap(cost_ceiling)
+        || blast_radius
+            .chars()
+            .any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
+        return refuse("approval text must not contain control, invisible or text-direction characters, or wide gaps");
+    }
+    Ok(())
+}
 
 const APPROVAL_COLUMNS: &str = "approval_id, project_slug, action_class, action_hash, target,
     cost_ceiling, blast_radius, rollback_plan, human_decision, decided_at, expires_at,
@@ -1397,6 +1506,8 @@ impl Ledger {
         Ok(out)
     }
 
+    /// Records a request for a person to decide. The card text is checked first, see
+    /// [`check_card_text`].
     #[allow(clippy::too_many_arguments)]
     pub fn request_approval(
         &mut self,
@@ -1410,6 +1521,7 @@ impl Ledger {
         ttl_seconds: i64,
         req_id: &ClientRequestId,
     ) -> Result<ApprovalRecord, LedgerError> {
+        check_card_text(action_class, target, cost_ceiling, blast_radius)?;
         if ttl_seconds > 86_400 {
             return Err(LedgerError::PolicyDenied {
                 action_class: action_class.as_str().to_owned(),

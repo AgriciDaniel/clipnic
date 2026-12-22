@@ -326,10 +326,11 @@ Optional user-installed local engines (not bundled in this repository):
 - **Terms:** **Google Gemini API Additional Terms of Service**
   (`https://ai.google.dev/gemini-api/terms`) and Google Cloud Service Terms /
   Prohibited Use Policy.
-- **Obligations:** Paid API calls require a user-supplied `GEMINI_API_KEY` and
-  explicit per-shot approval. Generated videos embed Google DeepMind SynthID
-  watermarks; users must not strip provenance watermarks and must confirm their
-  billing tier permits their intended commercial use.
+- **Status:** The paid Veo call is switched off. Google shut its model down on
+  22 October 2026, and Clipnic refuses the call.
+- **Obligations:** Videos made with Veo, earlier or elsewhere, embed Google
+  DeepMind SynthID watermarks; users must not strip provenance watermarks and
+  must confirm their billing tier permits their intended commercial use.
 
 ### 4.13 Mixkit (`mixkit.co`)
 - **License:** **Mixkit Sound Effects Free License** (`https://mixkit.co/license/`).

@@ -232,180 +232,313 @@ fn ends_with_sentence_punct(word: &str) -> bool {
         .ends_with(['.', '!', '?'])
 }
 
-fn score_short_window(
-    clean: &[&WordStamp],
-    start_idx: usize,
-    end_idx: usize,
-) -> ([u8; 6], u8, String, String, Vec<String>) {
-    let slice = &clean[start_idx..=end_idx];
-    let duration_sec = (slice[slice.len() - 1].end_sec - slice[0].start_sec).max(0.1);
-    let words_vec: Vec<&str> = slice.iter().map(|w| w.word.trim()).collect();
-    let excerpt = words_vec.join(" ");
+/// Twice the fastest sustained speech. Real transcripts stay below it; broken timestamps, such as
+/// every word at the same second, do not.
+const MAX_SPOKEN_WORDS_PER_SEC: f64 = 12.0;
 
-    // Build hook line from first sentence or first 12 words.
-    let hook_end = words_vec
-        .iter()
-        .position(|w| ends_with_sentence_punct(w))
-        .map_or_else(|| words_vec.len().min(12), |p| (p + 1).min(14));
-    let hook_line = words_vec[..hook_end].join(" ");
-    let hook_lower = hook_line.to_ascii_lowercase();
+/// Words that suggest a payoff near the end of a clip. No trigger holds a space, so one that is
+/// in the joined text is always inside a single word.
+const PAYOFF_TRIGGERS: [&str; 18] = [
+    "result", "means", "because", "therefore", "works", "saved", "faster", "better", "exact",
+    "finally", "ready", "fix", "built", "ship", "takeaway", "summary", "done", "wins",
+];
 
-    // Lane 0: Hook strength
-    let mut hook_raw: u32 = 42;
-    if hook_line.contains('?') {
-        hook_raw += 22;
-    }
-    if hook_line.chars().any(|c| c.is_ascii_digit()) {
-        hook_raw += 16;
-    }
-    let hook_triggers = [
-        "how", "why", "stop", "never", "secret", "mistake", "watch", "instead", "before", "after",
-        "here", "fast", "proven", "three", "real", "built", "fixed",
-    ];
-    let hook_hits = hook_triggers
-        .iter()
-        .filter(|&&kw| {
-            hook_lower
-                .split_whitespace()
-                .any(|tok| tok.trim_matches(|c: char| !c.is_ascii_alphanumeric()) == kw)
-        })
-        .count();
-    hook_raw += (hook_hits.min(3) * 12) as u32;
-    if hook_end <= 10 {
-        hook_raw += 8;
-    }
-    let hook_score = hook_raw.min(100) as u8;
+/// Words that suggest concrete proof anywhere in a clip.
+const PROOF_TRIGGERS: [&str; 16] = [
+    "benchmark", "tested", "measured", "proof", "demo", "live", "seconds", "percent", "minutes",
+    "hours", "local", "zero", "fps", "4k", "lufs", "ms",
+];
 
-    // Lane 1: Payoff and decision
-    let tail_start = (words_vec.len() * 3) / 4;
-    let tail_lower = words_vec[tail_start..].join(" ").to_ascii_lowercase();
-    let mut payoff_raw: u32 = 40;
-    let payoff_triggers = [
-        "result", "means", "because", "therefore", "works", "saved", "faster", "better", "exact",
-        "finally", "ready", "fix", "built", "ship", "takeaway", "summary", "done", "wins",
-    ];
-    let payoff_hits = payoff_triggers
-        .iter()
-        .filter(|&&kw| tail_lower.contains(kw))
-        .count();
-    payoff_raw += (payoff_hits.min(3) * 16) as u32;
-    if ends_with_sentence_punct(words_vec[words_vec.len() - 1]) {
-        payoff_raw += 16;
-    }
-    let payoff_score = payoff_raw.min(100) as u8;
+const HOOK_TRIGGERS: [&str; 17] = [
+    "how", "why", "stop", "never", "secret", "mistake", "watch", "instead", "before", "after",
+    "here", "fast", "proven", "three", "real", "built", "fixed",
+];
 
-    // Lane 2: Clarity (confidence, low fillers, low mishear rate)
-    let filler_count = words_vec
-        .iter()
-        .filter(|w| {
-            let clean_w = w
+/// A transcript read once, so that scoring a window does not read its words again.
+struct SpokenWords<'a> {
+    words: Vec<&'a WordStamp>,
+    /// Counts among the words before index `i`.
+    fillers: Vec<u32>,
+    flagged: Vec<u32>,
+    with_digits: Vec<u32>,
+    /// The first word at or after `i` that ends a sentence, or the number of words.
+    sentence_end: Vec<usize>,
+    /// For each trigger, one more than the last word at or before `i` that holds it, or zero.
+    payoff_seen: Vec<[u32; PAYOFF_TRIGGERS.len()]>,
+    proof_seen: Vec<[u32; PROOF_TRIGGERS.len()]>,
+    /// How often a word was read.
+    #[cfg(test)]
+    reads: std::cell::Cell<u64>,
+    /// How many windows were looked at.
+    #[cfg(test)]
+    windows: std::cell::Cell<u64>,
+}
+
+/// The score of one window. Holds everything the notes need, so text is built only for windows
+/// that are chosen.
+struct WindowScore {
+    lanes: [u8; 6],
+    score: u8,
+    words_per_sec: f64,
+    clean_edges: bool,
+}
+
+/// Confidence values summed in word order. The order matters: `f32` sums round differently in
+/// another one.
+#[derive(Clone, Copy, Default)]
+struct Confidence {
+    sum: f32,
+    count: usize,
+}
+
+impl Confidence {
+    fn add(&mut self, value: Option<f32>) {
+        if let Some(value) = value {
+            self.sum += value;
+            self.count += 1;
+        }
+    }
+}
+
+impl<'a> SpokenWords<'a> {
+    fn new(words: Vec<&'a WordStamp>) -> Self {
+        let mut this = Self {
+            fillers: vec![0; words.len() + 1],
+            flagged: vec![0; words.len() + 1],
+            with_digits: vec![0; words.len() + 1],
+            sentence_end: vec![words.len(); words.len() + 1],
+            payoff_seen: Vec::with_capacity(words.len()),
+            proof_seen: Vec::with_capacity(words.len()),
+            words,
+            #[cfg(test)]
+            reads: std::cell::Cell::new(0),
+            #[cfg(test)]
+            windows: std::cell::Cell::new(0),
+        };
+        let mut payoff = [0; PAYOFF_TRIGGERS.len()];
+        let mut proof = [0; PROOF_TRIGGERS.len()];
+        for i in 0..this.words.len() {
+            let word = this.text(i);
+            let lower = word.to_ascii_lowercase();
+            let bare = lower.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            let filler = matches!(bare, "um" | "uh" | "erm" | "hmm");
+            let digit = word.chars().any(|c| c.is_ascii_digit());
+            let flagged = this.words[i].flagged_mishear.is_some();
+            this.fillers[i + 1] = this.fillers[i] + u32::from(filler);
+            this.with_digits[i + 1] = this.with_digits[i] + u32::from(digit);
+            this.flagged[i + 1] = this.flagged[i] + u32::from(flagged);
+            for (seen, trigger) in payoff.iter_mut().zip(PAYOFF_TRIGGERS) {
+                if lower.contains(trigger) {
+                    *seen = i as u32 + 1;
+                }
+            }
+            for (seen, trigger) in proof.iter_mut().zip(PROOF_TRIGGERS) {
+                if lower.contains(trigger) {
+                    *seen = i as u32 + 1;
+                }
+            }
+            this.payoff_seen.push(payoff);
+            this.proof_seen.push(proof);
+        }
+        for i in (0..this.words.len()).rev() {
+            let ends = ends_with_sentence_punct(this.text(i));
+            this.sentence_end[i] = if ends { i } else { this.sentence_end[i + 1] };
+        }
+        this
+    }
+
+    fn len(&self) -> usize {
+        self.words.len()
+    }
+
+    fn text(&self, i: usize) -> &'a str {
+        #[cfg(test)]
+        self.reads.set(self.reads.get() + 1);
+        self.words[i].word.trim()
+    }
+
+    fn joined(&self, start: usize, end: usize) -> String {
+        (start..end).map(|i| self.text(i)).collect::<Vec<_>>().join(" ")
+    }
+
+    fn ends_sentence(&self, i: usize) -> bool {
+        self.sentence_end[i] == i
+    }
+
+    /// Whether speech pauses for at least `gap_sec` after word `i`.
+    fn pause_after(&self, i: usize, gap_sec: f64) -> bool {
+        (self.words[i + 1].start_sec - self.words[i].end_sec) >= gap_sec
+    }
+
+    /// How many words of the window open it: its first sentence or its first 12 words.
+    fn hook_len(&self, start: usize, end: usize) -> usize {
+        let sentence_end = self.sentence_end[start];
+        if sentence_end <= end {
+            (sentence_end - start + 1).min(14)
+        } else {
+            (end - start + 1).min(12)
+        }
+    }
+
+    fn hook_score(&self, start: usize, hook_len: usize) -> u8 {
+        let hook_line = self.joined(start, start + hook_len);
+        let hook_lower = hook_line.to_ascii_lowercase();
+        let mut raw: u32 = 42;
+        if hook_line.contains('?') {
+            raw += 22;
+        }
+        if hook_line.chars().any(|c| c.is_ascii_digit()) {
+            raw += 16;
+        }
+        let hits = HOOK_TRIGGERS
+            .iter()
+            .filter(|&&kw| {
+                hook_lower
+                    .split_whitespace()
+                    .any(|tok| tok.trim_matches(|c: char| !c.is_ascii_alphanumeric()) == kw)
+            })
+            .count();
+        raw += (hits.min(3) * 12) as u32;
+        if hook_len <= 10 {
+            raw += 8;
+        }
+        raw.min(100) as u8
+    }
+
+    /// Scores the window from word `start` to word `end`, both included.
+    fn score(
+        &self,
+        start: usize,
+        end: usize,
+        hook_score: u8,
+        weak_opening: bool,
+        confidence: Confidence,
+    ) -> WindowScore {
+        let count = end - start + 1;
+        let duration_sec = (self.words[end].end_sec - self.words[start].start_sec).max(0.1);
+        let within = |counts: &[u32]| (counts[end + 1] - counts[start]) as usize;
+        let held = |seen: &[u32], from: usize| seen.iter().filter(|&&s| s as usize > from).count();
+
+        // Payoff and decision, in the last quarter
+        let payoff_hits = held(&self.payoff_seen[end], start + (count * 3) / 4);
+        let mut payoff_raw: u32 = 40 + (payoff_hits.min(3) * 16) as u32;
+        if self.ends_sentence(end) {
+            payoff_raw += 16;
+        }
+
+        // Clarity (confidence, low fillers, low mishear rate)
+        let avg_conf = if confidence.count == 0 {
+            0.92_f32
+        } else {
+            confidence.sum / (confidence.count as f32)
+        };
+        let clarity_raw = ((f64::from(avg_conf.clamp(0.0, 1.0)) * 96.0).round() as u32)
+            .saturating_sub((within(&self.fillers).min(10) * 10) as u32)
+            .saturating_sub((within(&self.flagged).min(25) * 4) as u32);
+
+        // Pacing density (ideal 2.2..=3.6 words/sec)
+        let words_per_sec = (count as f64) / duration_sec;
+        let pacing_score: u8 = if (2.2..=3.6).contains(&words_per_sec) {
+            95
+        } else if (1.7..=4.2).contains(&words_per_sec) {
+            78
+        } else if (1.2..=4.8).contains(&words_per_sec) {
+            58
+        } else {
+            35
+        };
+
+        // Concrete proof (numbers, units, evidence words)
+        let proof_raw = 30
+            + (within(&self.with_digits).min(4) * 14) as u32
+            + (held(&self.proof_seen[end], start).min(3) * 12) as u32;
+
+        // Self-contained boundaries
+        let clean_start =
+            start == 0 || self.ends_sentence(start - 1) || self.pause_after(start - 1, 0.42);
+        let clean_end =
+            end + 1 == self.len() || self.ends_sentence(end) || self.pause_after(end, 0.42);
+        let mut boundary_raw = 35 + 30 * u32::from(clean_start) + 30 * u32::from(clean_end);
+        if weak_opening {
+            boundary_raw = boundary_raw.saturating_sub(25);
+        }
+
+        let lanes = [
+            hook_score,
+            payoff_raw.min(100) as u8,
+            clarity_raw.min(100) as u8,
+            pacing_score,
+            proof_raw.min(100) as u8,
+            boundary_raw.min(100) as u8,
+        ];
+        let weighted = lanes
+            .iter()
+            .zip([22, 20, 15, 15, 14, 14])
+            .map(|(&lane, weight)| u32::from(lane) * weight)
+            .sum::<u32>()
+            / 100;
+        WindowScore {
+            lanes,
+            score: weighted.min(100) as u8,
+            words_per_sec,
+            clean_edges: clean_start && clean_end,
+        }
+    }
+
+    /// Whether the first word leans on what came before it.
+    fn weak_opening(&self, start: usize) -> bool {
+        matches!(
+            self.text(start)
                 .trim_matches(|c: char| !c.is_ascii_alphanumeric())
-                .to_ascii_lowercase();
-            matches!(clean_w.as_str(), "um" | "uh" | "erm" | "hmm")
-        })
-        .count();
-    let flagged_count = slice.iter().filter(|w| w.flagged_mishear.is_some()).count();
-    let conf_samples: Vec<f32> = slice.iter().filter_map(|w| w.confidence).collect();
-    let avg_conf = if conf_samples.is_empty() {
-        0.92_f32
-    } else {
-        conf_samples.iter().sum::<f32>() / (conf_samples.len() as f32)
-    };
-    let mut clarity_raw = (f64::from(avg_conf.clamp(0.0, 1.0)) * 96.0).round() as u32;
-    clarity_raw = clarity_raw.saturating_sub((filler_count.min(10) * 10) as u32);
-    clarity_raw = clarity_raw.saturating_sub((flagged_count.min(25) * 4) as u32);
-    let clarity_score = clarity_raw.min(100) as u8;
-
-    // Lane 3: Pacing density (ideal 2.2..=3.6 words/sec)
-    let wps = (words_vec.len() as f64) / duration_sec;
-    let pacing_score: u8 = if (2.2..=3.6).contains(&wps) {
-        95
-    } else if (1.7..=4.2).contains(&wps) {
-        78
-    } else if (1.2..=4.8).contains(&wps) {
-        58
-    } else {
-        35
-    };
-
-    // Lane 4: Concrete proof (numbers, units, evidence words)
-    let mut proof_raw: u32 = 30;
-    let digit_words = words_vec
-        .iter()
-        .filter(|w| w.chars().any(|c| c.is_ascii_digit()))
-        .count();
-    proof_raw += (digit_words.min(4) * 14) as u32;
-    let proof_triggers = [
-        "benchmark", "tested", "measured", "proof", "demo", "live", "seconds", "percent",
-        "minutes", "hours", "local", "zero", "fps", "4k", "lufs", "ms",
-    ];
-    let excerpt_lower = excerpt.to_ascii_lowercase();
-    let proof_hits = proof_triggers
-        .iter()
-        .filter(|&&kw| excerpt_lower.contains(kw))
-        .count();
-    proof_raw += (proof_hits.min(3) * 12) as u32;
-    let proof_score = proof_raw.min(100) as u8;
-
-    // Lane 5: Self-contained boundaries
-    let mut boundary_raw: u32 = 35;
-    let clean_start = start_idx == 0
-        || ends_with_sentence_punct(&clean[start_idx - 1].word)
-        || (clean[start_idx].start_sec - clean[start_idx - 1].end_sec) >= 0.42;
-    if clean_start {
-        boundary_raw += 30;
-    }
-    let clean_end = end_idx + 1 == clean.len()
-        || ends_with_sentence_punct(&clean[end_idx].word)
-        || (clean[end_idx + 1].start_sec - clean[end_idx].end_sec) >= 0.42;
-    if clean_end {
-        boundary_raw += 30;
-    }
-    let first_lower = words_vec[0]
-        .trim_matches(|c: char| !c.is_ascii_alphanumeric())
-        .to_ascii_lowercase();
-    if matches!(
-        first_lower.as_str(),
-        "and" | "but" | "also" | "which" | "then" | "or"
-    ) {
-        boundary_raw = boundary_raw.saturating_sub(25);
-    }
-    let boundary_score = boundary_raw.min(100) as u8;
-
-    let lane_scores = [
-        hook_score,
-        payoff_score,
-        clarity_score,
-        pacing_score,
-        proof_score,
-        boundary_score,
-    ];
-    let weighted = (u32::from(hook_score) * 22
-        + u32::from(payoff_score) * 20
-        + u32::from(clarity_score) * 15
-        + u32::from(pacing_score) * 15
-        + u32::from(proof_score) * 14
-        + u32::from(boundary_score) * 14)
-        / 100;
-    let score = weighted.min(100) as u8;
-
-    let mut notes = vec![format!("pacing={wps:.2} wps ({} words)", words_vec.len())];
-    if hook_score >= 70 {
-        notes.push("strong opening hook".to_owned());
-    }
-    if proof_score >= 65 {
-        notes.push("contains concrete numbers or proof terms".to_owned());
-    }
-    if !clean_start || !clean_end {
-        notes.push("boundary may need trim polish".to_owned());
+                .to_ascii_lowercase()
+                .as_str(),
+            "and" | "but" | "also" | "which" | "then" | "or"
+        )
     }
 
-    (lane_scores, score, hook_line, excerpt, notes)
+    fn candidate(&self, start: usize, end: usize) -> ShortCandidate {
+        let mut confidence = Confidence::default();
+        for word in &self.words[start..=end] {
+            confidence.add(word.confidence);
+        }
+        let hook_len = self.hook_len(start, end);
+        let hook_score = self.hook_score(start, hook_len);
+        let window = self.score(start, end, hook_score, self.weak_opening(start), confidence);
+        let mut notes = vec![format!(
+            "pacing={:.2} wps ({} words)",
+            window.words_per_sec,
+            end - start + 1
+        )];
+        if window.lanes[0] >= 70 {
+            notes.push("strong opening hook".to_owned());
+        }
+        if window.lanes[4] >= 65 {
+            notes.push("contains concrete numbers or proof terms".to_owned());
+        }
+        if !window.clean_edges {
+            notes.push("boundary may need trim polish".to_owned());
+        }
+        let (start_sec, end_sec) = (self.words[start].start_sec, self.words[end].end_sec);
+        ShortCandidate {
+            start_sec,
+            end_sec,
+            duration_sec: end_sec - start_sec,
+            score: window.score,
+            hook_line: self.joined(start, start + hook_len),
+            transcript_excerpt: self.joined(start, end + 1),
+            lane_scores: window.lanes,
+            notes,
+        }
+    }
 }
 
 /// Mines non-overlapping long-to-short highlight candidates within `[min_sec, max_sec]` scored
 /// across 6 editorial lanes: hook strength, payoff/decision, clarity, pacing density, concrete
 /// proof, and self-contained boundaries.
+///
+/// Contract: at most `max_results` windows, best first, none sharing more than half of the
+/// shorter one with another. The work is bounded for any transcript: no more than `max_sec` times
+/// [`MAX_SPOKEN_WORDS_PER_SEC`] windows per word, and scoring a window does not read its words.
 pub fn build_short_candidates(
     words: &[WordStamp],
     min_sec: f64,
@@ -421,81 +554,83 @@ pub fn build_short_candidates(
     {
         return Vec::new();
     }
+    let spoken = SpokenWords::new(words.iter().filter(|w| !w.word.trim().is_empty()).collect());
+    mine_windows(&spoken, min_sec, max_sec, max_results)
+}
 
-    let clean: Vec<&WordStamp> = words.iter().filter(|w| !w.word.trim().is_empty()).collect();
-    if clean.is_empty() {
-        return Vec::new();
-    }
-
-    let mut start_indices = Vec::new();
-    for (idx, stamp) in clean.iter().enumerate() {
-        let natural = idx == 0
-            || ends_with_sentence_punct(&clean[idx - 1].word)
-            || (stamp.start_sec - clean[idx - 1].end_sec) >= 0.45;
-        if natural || idx.is_multiple_of(8) {
-            start_indices.push(idx);
+fn mine_windows(
+    spoken: &SpokenWords<'_>,
+    min_sec: f64,
+    max_sec: f64,
+    max_results: usize,
+) -> Vec<ShortCandidate> {
+    let words = &spoken.words;
+    let max_words = (max_sec * MAX_SPOKEN_WORDS_PER_SEC).ceil() as usize;
+    // Windows by score, in the order they were found.
+    let mut by_score: Vec<Vec<(u32, u32)>> = vec![Vec::new(); 101];
+    for start in 0..spoken.len() {
+        let natural =
+            start == 0 || spoken.ends_sentence(start - 1) || spoken.pause_after(start - 1, 0.45);
+        if !natural && !start.is_multiple_of(8) {
+            continue;
         }
-    }
-
-    let mut raw_candidates = Vec::new();
-    for start_idx in start_indices {
-        let start_sec = clean[start_idx].start_sec;
-        for end_idx in start_idx..clean.len() {
-            let end_sec = clean[end_idx].end_sec;
-            let duration_sec = end_sec - start_sec;
+        let start_sec = words[start].start_sec;
+        let weak_opening = spoken.weak_opening(start);
+        let mut confidence = Confidence::default();
+        let mut hook = (0, 0);
+        for end in start..spoken.len().min(start.saturating_add(max_words)) {
+            #[cfg(test)]
+            spoken.windows.set(spoken.windows.get() + 1);
+            confidence.add(words[end].confidence);
+            let duration_sec = words[end].end_sec - start_sec;
             if duration_sec > max_sec {
                 break;
             }
             if duration_sec < min_sec {
                 continue;
             }
-            let natural_end = end_idx + 1 == clean.len()
-                || ends_with_sentence_punct(&clean[end_idx].word)
-                || (clean[end_idx + 1].start_sec - end_sec) >= 0.42
-                || (clean[end_idx + 1].end_sec - start_sec) > max_sec;
+            let natural_end = end + 1 == spoken.len()
+                || spoken.ends_sentence(end)
+                || spoken.pause_after(end, 0.42)
+                || (words[end + 1].end_sec - start_sec) > max_sec;
             if !natural_end {
                 continue;
             }
-            let (lane_scores, score, hook_line, transcript_excerpt, notes) =
-                score_short_window(&clean, start_idx, end_idx);
-            raw_candidates.push(ShortCandidate {
-                start_sec,
-                end_sec,
-                duration_sec,
-                score,
-                hook_line,
-                transcript_excerpt,
-                lane_scores,
-                notes,
-            });
+            let hook_len = spoken.hook_len(start, end);
+            if hook.0 != hook_len {
+                hook = (hook_len, spoken.hook_score(start, hook_len));
+            }
+            let window = spoken.score(start, end, hook.1, weak_opening, confidence);
+            by_score[usize::from(window.score)].push((start as u32, end as u32));
         }
     }
 
-    raw_candidates.sort_by(|left, right| {
-        right
-            .score
-            .cmp(&left.score)
-            .then_with(|| left.start_sec.total_cmp(&right.start_sec))
-    });
-
-    let mut chosen: Vec<ShortCandidate> = Vec::with_capacity(max_results);
-    for cand in raw_candidates {
-        if chosen.len() >= max_results {
-            break;
-        }
-        let overlaps_existing = chosen.iter().any(|picked| {
-            let inter_start = picked.start_sec.max(cand.start_sec);
-            let inter_end = picked.end_sec.min(cand.end_sec);
-            let inter = (inter_end - inter_start).max(0.0);
-            let shorter_dur = picked.duration_sec.min(cand.duration_sec);
-            let min_dur = shorter_dur.max(0.01);
-            (inter / min_dur) > 0.5
+    let mut chosen: Vec<ShortCandidate> = Vec::new();
+    for windows in by_score.iter_mut().rev() {
+        windows.sort_by(|left, right| {
+            let starts = |w: &(u32, u32)| words[w.0 as usize].start_sec;
+            starts(left).total_cmp(&starts(right))
         });
-        if !overlaps_existing {
-            chosen.push(cand);
+        for &(start, end) in windows.iter() {
+            if chosen.len() >= max_results {
+                return chosen;
+            }
+            let (start, end) = (start as usize, end as usize);
+            let (start_sec, end_sec) = (words[start].start_sec, words[end].end_sec);
+            let duration_sec = end_sec - start_sec;
+            let overlaps_existing = chosen.iter().any(|picked| {
+                let inter_start = picked.start_sec.max(start_sec);
+                let inter_end = picked.end_sec.min(end_sec);
+                let inter = (inter_end - inter_start).max(0.0);
+                let shorter_dur = picked.duration_sec.min(duration_sec);
+                let min_dur = shorter_dur.max(0.01);
+                (inter / min_dur) > 0.5
+            });
+            if !overlaps_existing {
+                chosen.push(spoken.candidate(start, end));
+            }
         }
     }
-
     chosen
 }
 
@@ -1047,6 +1182,158 @@ fn fmt_vtt_time(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deterministic speech at 2 to 4 words per second, with sentences, pauses and numbers.
+    fn speech(count: usize, seed: u64) -> Vec<WordStamp> {
+        let vocab = [
+            "how", "we", "built", "the", "local", "render", "in", "12", "seconds", "and", "it",
+            "works", "because", "every", "frame", "um", "is", "tested", "before", "you", "ship",
+        ];
+        let mut state = seed;
+        let mut next = |n: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % n
+        };
+        let mut now_ms = 0;
+        (0..count)
+            .map(|_| {
+                let mut word = vocab[next(vocab.len() as u64) as usize].to_owned();
+                let ends = next(11) == 0;
+                if ends {
+                    word.push(if next(4) == 0 { '?' } else { '.' });
+                }
+                let start_ms = now_ms;
+                let end_ms = start_ms + 150 + next(250);
+                now_ms = end_ms + if ends { 200 + next(600) } else { next(60) };
+                WordStamp {
+                    word,
+                    start_sec: start_ms as f64 / 1000.0,
+                    end_sec: end_ms as f64 / 1000.0,
+                    flagged_mishear: None,
+                    confidence: Some(0.8 + next(20) as f32 / 100.0),
+                }
+            })
+            .collect()
+    }
+
+    /// Score, start and end, recorded from 0.2.2 before the search was bounded.
+    const GOLDEN: [(u8, f64, f64); 5] = [
+        (93, 646.733, 666.099),
+        (92, 341.416, 358.843),
+        (91, 383.974, 410.1),
+        (91, 727.759, 742.985),
+        (90, 88.522, 117.723),
+    ];
+
+    #[test]
+    fn short_candidates_for_real_speech_are_unchanged() {
+        let words = speech(3000, 7);
+        let got: Vec<(u8, f64, f64)> = build_short_candidates(&words, 15.0, 60.0, 5)
+            .iter()
+            .map(|c| (c.score, c.start_sec, c.end_sec))
+            .collect();
+        assert_eq!(got, GOLDEN);
+        for c in build_short_candidates(&words, 15.0, 60.0, 5) {
+            let said: Vec<&str> = words
+                .iter()
+                .filter(|w| w.start_sec >= c.start_sec && w.end_sec <= c.end_sec)
+                .map(|w| w.word.as_str())
+                .collect();
+            assert_eq!(c.transcript_excerpt, said.join(" "));
+        }
+    }
+
+    /// Generated transcripts with everything the search looks at: trigger words in odd case and
+    /// punctuation, blanks, spaces inside a word, pauses, overlaps, missing confidence, flags,
+    /// and 1 to 13 words per second.
+    fn mixed(count: usize, seed: u64) -> Vec<WordStamp> {
+        let vocab = [
+            "How", "why", "\"never\"", "mistake", "three", "3", "4K", "MS.", "um", "Uh,", "hmm",
+            "result", "Therefore", "better.", "exact?", "ship!", "tested", "percent", "50%", " ",
+            "zero", "and", "But", "which", "or", "the", "a", "frame", "seconds", "live", "two words",
+            "caf\u{e9}", "demo)", "it", "we", "make", "of", "on", "to", "then",
+        ];
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let step = 77 + next(900);
+        let mut now_ms = 0;
+        (0..count)
+            .map(|_| {
+                let start_ms = now_ms;
+                let end_ms = start_ms + step / 2 + next(step);
+                now_ms += step / 2 + next(step) + if next(12) == 0 { 500 } else { 0 };
+                WordStamp {
+                    word: vocab[next(vocab.len() as u64) as usize].to_owned(),
+                    start_sec: start_ms as f64 / 1000.0,
+                    end_sec: end_ms as f64 / 1000.0,
+                    flagged_mishear: (next(20) == 0).then(|| "check".to_owned()),
+                    confidence: (next(5) != 0).then(|| next(1000) as f32 / 999.0),
+                }
+            })
+            .collect()
+    }
+
+    const MIXED: (usize, &str) = (
+        1118,
+        "f95cfc8e9ff2d8010e39ba43f73d2e606f78141f5cc72f0b70944a50341984bd",
+    );
+
+    /// One digest over every field of the results for 240 searches, recorded from the search as
+    /// it was before windows were scored from running totals.
+    #[test]
+    fn short_candidates_for_mixed_transcripts_are_unchanged() {
+        let mut all = String::new();
+        let mut found = 0;
+        for seed in 0..80 {
+            let words = mixed(260, seed);
+            for (min, max, results) in [(4.0, 12.0, 4), (10.0, 30.0, 6), (15.0, 60.0, 5)] {
+                let got = build_short_candidates(&words, min, max, results);
+                found += got.len();
+                all.push_str(&serde_json::to_string(&got).unwrap());
+                all.push('\n');
+            }
+        }
+        let digest = vh_core::ArtifactHash::of_slice(all.as_bytes()).to_hex();
+        assert_eq!((found, digest.as_str()), MIXED);
+    }
+
+    /// An agent can send 20,000 words in one MCP call, with any timing. Counts, not seconds: the
+    /// search may look at `max_words` windows per word and read each word a few times.
+    #[test]
+    fn the_work_of_a_search_is_bounded_for_any_timing() {
+        for (case, count, step_sec) in [
+            // All in one minute, every start with every end in reach.
+            ("300 words a second", 20_000_u32, 0.003),
+            // Just below the limit, so every window it allows is scored.
+            ("11 words a second", 4_000, 0.09),
+            ("speech", 4_000, 0.4),
+        ] {
+            let words: Vec<WordStamp> = (0..count)
+                .map(|i| WordStamp {
+                    word: "word.".to_owned(),
+                    start_sec: f64::from(i) * step_sec,
+                    end_sec: f64::from(i) * step_sec + step_sec / 2.0,
+                    flagged_mishear: None,
+                    confidence: Some(0.9),
+                })
+                .collect();
+            let spoken = SpokenWords::new(words.iter().collect());
+            let found = mine_windows(&spoken, 15.0, 60.0, 5);
+            assert_eq!(found.len(), if step_sec < 0.01 { 0 } else { 5 }, "{case}");
+            let (reads, windows) = (spoken.reads.get(), spoken.windows.get());
+            if case == "11 words a second" {
+                // The limit must not shorten windows of speech below it: 60 seconds hold 667.
+                assert!(windows > u64::from(count) * 600, "{case}: {windows} windows");
+            }
+            assert!(windows <= u64::from(count) * 720, "{case}: {windows} windows");
+            assert!(reads <= u64::from(count) * 20, "{case}: {reads} reads");
+        }
+    }
 
     #[test]
     fn parses_polish_script_words_and_refuses_empty_transcripts() {

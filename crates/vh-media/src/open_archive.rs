@@ -2,7 +2,7 @@
 //! `Internet Archive`, and `NASA` Image and Video Library with strict `HTTPS` host allowlisting
 //! and hop-by-hop redirect validation (`SSRF` defense).
 
-use crate::{MediaError, promote_atomic, sha256_file, verify_full_decode};
+use crate::{MediaError, promote_atomic, sha256_file, verify_outside_media};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -1030,7 +1030,7 @@ pub fn download_open_archive_asset(
     )?;
 
     let sha256 = if verify_decode {
-        let decoded = verify_full_decode(staged_guard.path())?;
+        let decoded = verify_outside_media(staged_guard.path(), &|| false)?;
         let hash = promote_atomic(decoded, dest)?;
         staged_guard.disarm();
         hash

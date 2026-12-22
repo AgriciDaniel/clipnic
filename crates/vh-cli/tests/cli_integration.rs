@@ -14,6 +14,8 @@ fn run_vh(vault: &Path, sock_path: &Path, args: &[&str]) -> Output {
         .arg(vault)
         .args(args)
         .env("CLIPNIC_SOCK", sock_path)
+        // The gates behind the model check are tested as if the model still ran.
+        .env("CLIPNIC_TEST_VEO_IN_SERVICE", "1")
         .output()
         .expect("failed to execute clipnic binary")
 }
@@ -2285,6 +2287,27 @@ fn cli_displays_clipnic_and_keeps_vh_usage() {
         } else {
             assert!(text.contains(env!("CARGO_PKG_VERSION")));
         }
+    }
+}
+
+#[test]
+fn help_and_doctor_say_that_paid_video_is_off() {
+    let Some(date) = vh_core::paid_video::VEO_SHUT_DOWN else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [&["flow", "--help"][..], &["flow", "doctor"], &["doctor"]] {
+        let out = Command::new(vh_bin())
+            .arg("--vault")
+            .arg(tmp.path())
+            .args(args)
+            .env("CLIPNIC_SOCK", tmp.path().join("unused.sock"))
+            .env("GEMINI_API_KEY", "offline-placeholder")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("switched off") && text.contains(date), "{args:?}: {text}");
+        assert!(!text.contains("approved vh-ledger gate"), "{args:?}: {text}");
     }
 }
 

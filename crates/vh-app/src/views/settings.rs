@@ -6,6 +6,7 @@ use crate::assets::icon_svg;
 use crate::defaults::{StudioDefaults, default_model_for, mode_words};
 use crate::doctor::PillarCheck;
 use crate::views::metrics::{CONTROL_H, ICON};
+use vh_core::paid_video::{VEO_SHUT_DOWN, why_off};
 use vh_core::{EngineKind, ExecutionMode, ReasoningEffort};
 use crate::state::{RenderSpeedPreset, StudioApp};
 use crate::theme::{MONO_FONT, Palette};
@@ -1527,6 +1528,10 @@ fn render_advanced(app: &StudioApp, p: Palette, cx: &mut Context<StudioApp>) -> 
                     .child("Copy a key to save it in a private, unencrypted file outside the vault."))
                 .child(api_key_row(vh_core::api_keys::Provider::Pexels, p, cx))
                 .child(api_key_row(vh_core::api_keys::Provider::Veo, p, cx))
+                .children(why_off().map(|why| {
+                    div().text_size(px(12.0)).text_color(p.text_muted)
+                        .child(format!("{why} A key saved here is kept for a later model."))
+                }))
                 .children(readiness_order(&app.studio_doctor.pillars).into_iter().enumerate().map(|(idx, index)| {
                     let pillar = &app.studio_doctor.pillars[index];
                     doctor_row(pillar, idx + 1 == pillar_count, p, cx)
@@ -2366,6 +2371,9 @@ fn api_key_row(
 ) -> Div {
     let (label, id) = match provider {
         vh_core::api_keys::Provider::Pexels => ("Pexels", "save-pexels-key"),
+        vh_core::api_keys::Provider::Veo if VEO_SHUT_DOWN.is_some() => {
+            ("Google Veo (paid call switched off)", "save-veo-key")
+        }
         vh_core::api_keys::Provider::Veo => ("Google Veo", "save-veo-key"),
     };
     div()

@@ -3795,6 +3795,36 @@ fn regression_m3_capability_routing_auto_sync_writable_and_readonly() {
 }
 
 #[test]
+fn a_paid_video_model_that_is_shut_down_is_never_recommended() {
+    let Some(date) = vh_core::paid_video::VEO_SHUT_DOWN else {
+        return;
+    };
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state = make_state(tmp.path());
+    for (query, limit) in [("veo", 1), ("generate a cinematic ai video with veo", 5)] {
+        let answer = handle_request(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "studio_route_capability",
+                    "arguments": { "query": query, "limit": limit }
+                }
+            }),
+            None,
+            &state,
+        )
+        .expect("route response");
+        let content = &answer["result"]["structuredContent"];
+        assert_ne!(content["recommended"]["capability_id"], json!("engine:google-flow"), "{content}");
+        let last = content["routes"].as_array().and_then(|r| r.last()).expect("a route");
+        assert_eq!(last["status"], json!("unavailable"), "{content}");
+        assert!(last["summary"].as_str().is_some_and(|s| s.contains(date)), "{content}");
+    }
+}
+
+#[test]
 fn regression_m4_skills_resources_scrub_host_paths_and_static_compat_errors() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let state = make_state(tmp.path());

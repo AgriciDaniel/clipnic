@@ -168,3 +168,50 @@ fn run_code_class_round_trips_and_old_ledgers_migrate() {
     drop(ledger);
     Ledger::open(&path).expect("second open after migration");
 }
+
+#[test]
+fn a_repeat_request_explains_itself_only_when_the_approved_content_changed() {
+    let (_tmp, _, mut ledger, slug) = setup();
+    let target = "flow:human-gate:s1";
+    let mut ask = |content: Option<&[u8]>, approve: bool| {
+        let hash = content.map_or_else(
+            || vh_core::action_hash_for(ActionClass::Spend, &slug, target),
+            vh_core::ArtifactHash::of_slice,
+        );
+        let id = ledger
+            .request_approval(
+                &slug,
+                ActionClass::Spend,
+                hash,
+                target,
+                "$1",
+                "one clip",
+                "delete file",
+                600,
+                &ClientRequestId::generate(),
+            )
+            .unwrap()
+            .approval_id;
+        let all = ledger.list_approvals(&slug).unwrap();
+        let reason = all[0].asks_again_because(&all);
+        assert_eq!(all[0].approval_id, id);
+        if approve {
+            ledger
+                .decide_approval(
+                    &id,
+                    ApprovalDecision::Approved,
+                    DecisionChannel::StudioUi,
+                    &ClientRequestId::generate(),
+                )
+                .unwrap();
+        }
+        reason
+    };
+    assert_eq!(ask(None, true), None, "first request");
+    assert_eq!(ask(Some(b"v1"), false), None, "an old name-only approval proves no edit");
+    assert_eq!(ask(Some(b"v1"), true), None, "nothing bound to content was approved yet");
+    assert_eq!(ask(Some(b"v1"), false), None, "same content");
+    assert!(ask(Some(b"v2"), false).unwrap().contains("edited"));
+    assert!(ask(Some(b"v2"), true).unwrap().contains("edited"), "still not approved");
+    assert_eq!(ask(Some(b"v2"), false), None, "the edit is approved now");
+}

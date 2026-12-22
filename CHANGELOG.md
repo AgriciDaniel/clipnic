@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.3, paid Veo call switched off, clearer approvals and stricter render checks
+
+**Paid Veo video is switched off.** Google shut down `veo-3.1-generate-preview`, the only model behind it, on 22 October 2026. Clipnic refuses the call before your approval is used, sends nothing to Google, and nothing is charged. Version 0.2.2 still sends it. Planning shots offline for Google Flow, importing a clip made elsewhere, and every free route work as before.
+
+- **The app no longer offers it.** The Library, Settings, doctor, help, install guide, director plans, storyboards and studio vault say that the call is off, and why. The Google key field stays for a later model. An AI agent that asks for Veo gets the reason in one line, with what to use instead. A request to approve such a call is refused.
+- **Update your copies.** After updating, run `clipnic install --target all` again, and take over the new `studio-vault` pages if you keep your own vault. The installed skills and an older vault still offer the paid call.
+- **Paid calls, for a later model.** An approval covers the exact request, so an edited shot needs a new one. A paid call is recorded before it is sent, whatever arrives is kept, and `clipnic flow fetch` gets a paid video for free without paying twice. A call does not start when the result could not be saved: the output exists, the folder cannot be written, or less than 1 GiB is free. This has been tested only against a stand-in, never the real service.
+- **Approval cards show what you approve.** A request for a Flow shot says first that the call is off. It shows the length, format and prompt, says when a long prompt is cut, and says when the shot has changed. A request to spend money must state a cost, where a missing one used to appear as "$0". Known hidden characters are refused in the target and cost, and marked in the prompt. A click that could not be recorded says so.
+- **Old approvals.** Unused 0.2.2 approvals for Flow shots no longer count. There is nothing to request while the call is off.
+- **Damaged renders are refused.** A trim, timeline or edit export, polished master, Remotion or FFrames render, or clip from the AI crew is no longer published when FFmpeg reports an error while reading it, or when it ends early. Imports, downloads and burned-in captions keep the gentler check.
+- **Finding short clips no longer hangs.** A transcript with broken or very dense timing could block the search for minutes. It now finishes quickly, with the same results for real speech.
+- **Cleaner background work on Linux.** After the app is killed, leftover worker groups are found and removed at the next start instead of being forgotten.
+- **A page on trust.** [docs/TRUST.md](https://github.com/AgriciDaniel/clipnic/blob/v0.2.3/docs/TRUST.md) lists what Clipnic checks, what it takes on trust and what it does not cover. Tests now also hold the list of source files that may start programs or go online, and no longer disturb each other on a busy computer.
+
 ## 0.2.2, production hardening, MCP isolation, secret redaction and fail-closed QC
 
 - **Large NDJSON stdout lines and authoritative verdict capture:** Detect and drop oversized (>512 KiB) non-result NDJSON lines (such as large contact-sheet base64 tool outputs) without poisoning the response buffer, emit an explicit capture error on oversized final `result` lines, ignore broken `{`-prefixed JSON fragments, capture authoritative final answers across Claude, Agy, and Codex without falling back to draft prose on empty results, and persist per-attempt checker responses (`response-attempt-<n>.txt`).

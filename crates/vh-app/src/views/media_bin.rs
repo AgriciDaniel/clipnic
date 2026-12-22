@@ -198,9 +198,8 @@ fn earshot_bin_path_in(home: &Path) -> PathBuf {
     vh_core::compat::data_subpath(home, "venvs/earshot/bin/earshot")
 }
 
-fn check_earshot_binary_in(home: &Path) -> bool {
-    let path = earshot_bin_path_in(home);
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+fn is_earshot_binary(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -219,7 +218,7 @@ fn check_earshot_binary_in(home: &Path) -> bool {
 fn earshot_binary_available() -> bool {
     std::env::var_os("HOME")
         .map(PathBuf::from)
-        .is_some_and(|home| check_earshot_binary_in(&home))
+        .is_some_and(|home| is_earshot_binary(&earshot_bin_path_in(&home)))
 }
 
 fn ensure_earshot_probe_started(cx: &mut Context<StudioApp>) {
@@ -2396,10 +2395,10 @@ mod tests {
     #[::core::prelude::v1::test]
     fn earshot_binary_probe_and_duration_formatting() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        assert!(!check_earshot_binary_in(tmp.path()));
-
-        let bin = earshot_bin_path_in(tmp.path());
-        std::fs::create_dir_all(bin.parent().expect("parent")).expect("mkdir");
+        // Not under the data folder: `XDG_DATA_HOME` wins over any home, and a fake left there
+        // reads as an installed Earshot.
+        let bin = tmp.path().join("earshot");
+        assert!(!is_earshot_binary(&bin));
         std::fs::write(&bin, "#!/bin/sh\n").expect("write");
         #[cfg(unix)]
         {
@@ -2408,7 +2407,7 @@ mod tests {
             perms.set_mode(0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
         }
-        assert!(check_earshot_binary_in(tmp.path()));
+        assert!(is_earshot_binary(&bin));
 
         assert_eq!(format_sound_duration(Some(0.42)), "0.4s");
         assert_eq!(format_sound_duration(Some(1.25)), "1.2s");

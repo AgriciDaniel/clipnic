@@ -148,7 +148,7 @@ fn regression_standalone_events() {
         );
         let a = run(
             "studio_approval",
-            json!({"action":"request","action_class":"spend","target":"demo"}),
+            json!({"action":"request","action_class":"spend","target":"demo","cost_ceiling":"$1"}),
         );
         run(
             "studio_approval",

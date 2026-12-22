@@ -262,7 +262,7 @@ pub(crate) fn measure_audio_cancelable(
     path: &Path,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<AudioFacts, String> {
-    let decoded = vh_media::verify_full_decode_cancelable(path, cancelled)
+    let decoded = vh_media::verify_outside_media(path, cancelled)
         .map_err(|e| format!("audio does not decode: {e}"))?;
     let probe: Value = serde_json::from_str(decoded.ffprobe_json())
         .map_err(|e| format!("ffprobe output unreadable: {e}"))?;
@@ -557,6 +557,40 @@ pub fn extract_json_object<T: serde::de::DeserializeOwned>(mut text: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Crew clips must be whole. Crew sound may be an ordinary tagged MP3.
+    #[test]
+    fn crew_clips_are_held_to_the_strict_decode_rule_and_sound_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let make = |name: &str, args: &[&str]| {
+            let path = tmp.path().join(name);
+            let status = std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+                .args(args)
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            path
+        };
+        let clip = make("clip.mp4", &["testsrc2=size=320x180:rate=30:duration=2", "-c:v", "libx264"]);
+        measure_clip_cancelable(&clip, &|| false).unwrap();
+        let mut bytes = std::fs::read(&clip).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle..middle + 4096].fill(0x5a);
+        std::fs::write(&clip, bytes).unwrap();
+        assert!(measure_clip_cancelable(&clip, &|| false).is_err());
+
+        let song = make("song.mp3", &["sine=duration=2", "-c:a", "libmp3lame"]);
+        let mut bytes = std::fs::read(&song).unwrap();
+        bytes.extend_from_slice(&[0; 32]);
+        bytes.extend_from_slice(b"APETAGEX");
+        for word in [2000_u32, 32, 1, 0, 0, 0] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        std::fs::write(&song, bytes).unwrap();
+        measure_audio_cancelable(&song, &|| false).unwrap();
+    }
 
     #[test]
     #[cfg(unix)]

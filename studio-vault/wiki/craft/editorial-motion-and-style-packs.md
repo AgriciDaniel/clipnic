@@ -2,7 +2,7 @@
 title: Editorial Motion Grammar and Style Packs
 type: craft
 status: active
-updated: 2026-12-14
+updated: 2026-12-22
 tags:
   - craft
   - motion
@@ -27,7 +27,7 @@ All timeline and code-video interpolation uses deterministic, reproducible math:
 
 - Use at most one purposeful camera move per clip (`slow-push-in`, `proof-punch-in`, `detail-glide-left`, `context-pull-back`) followed by a `comprehension-hold` so viewers can read evidence.
 - Scout's visual QC gate flags more than two consecutive aggressive moves without a stillness beat (`perpetual-motion` warning).
-- Every generated bridge clip (Google Flow / Veo) passes `SSIM` endpoint continuity (`>= 0.995` triggers a 1-frame duplicate anchor trim) and `signalstats` luma-jump inspection.
+- Every generated bridge clip (made elsewhere and imported) passes `SSIM` endpoint continuity (`>= 0.995` triggers a 1-frame duplicate anchor trim) and `signalstats` luma-jump inspection.
 
 ## Six Editorial Style Packs
 

@@ -2,7 +2,7 @@
 type: "note"
 title: "Zero-Key Open Archive Sourcing and Provenance Guardrails"
 created: "2026-12-14"
-updated: "2026-12-14"
+updated: "2026-12-22"
 status: "active"
 confidence: "evidence-based"
 tags: ["craft", "sourcing", "open-archives", "provenance", "security", "openmontage"]
@@ -32,7 +32,7 @@ Exhaust Tier 0 sources before proposing any keyed or paid media provider:
 
 Use Tier 1 only when Tier 0 cannot cover a required beat and the human operator approves the escalation:
 
-- **Google Flow / Veo:** Run deterministic offline preflight validation first (`src-14`: `flow_project.py`, `flow_studio.py`, `review_clip.py`, plus `lint_vault.py`) to confirm shot packets and continuity constraints locally, then obtain a single-use human approval token before any spend or external submission.
+- **Google Flow:** Run deterministic offline preflight validation first (`src-14`: `flow_project.py`, `flow_studio.py`, `review_clip.py`, plus `lint_vault.py`) to confirm shot packets and continuity constraints locally, then import the clip that a person makes there or elsewhere. Clipnic's paid Veo call is switched off: Google shut its model down on 22 October 2026, so Clipnic refuses it and nothing is charged.
 - **Pexels:** Inject credentials strictly at execution time from Clipnic's saved keys or an encrypted secret store. Never store keys in plaintext `.env` files, vault notes, timeline JSON, or render subprocesses.
 
 ### Explicitly Rejected (Banned SaaS and MCP Bloat)

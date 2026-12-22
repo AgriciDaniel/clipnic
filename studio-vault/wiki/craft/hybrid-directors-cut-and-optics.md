@@ -2,7 +2,7 @@
 type: "note"
 title: "Hybrid Director's Cut, Real Carriers, and Physical Camera Optics"
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-22"
 status: "active"
 confidence: "practitioner"
 tags: ["craft", "directing", "hybrid-director", "camera-optics", "mixed-media", "anti-slop"]
@@ -52,7 +52,7 @@ Every shot picks one deliberate physical move (honoring the anti-zoom-spam pacin
 
 ### Deterministic Optics-to-Engine Translation
 
-- **Google Flow / Veo 3.1 (`src-14`) & `$0` `agy` Nano Banana Hero Plates:** Compiles `CameraOpticsSpec` into a locked photographic prompt block (`camera_body + lens_mm + aperture + camera_motion + lighting_world`), avoiding empty buzzwords.
+- **Offline Google Flow shot plans (`src-14`) & `$0` `agy` Nano Banana Hero Plates:** Compiles `CameraOpticsSpec` into a locked photographic prompt block (`camera_body + lens_mm + aperture + camera_motion + lighting_world`), avoiding empty buzzwords.
 - **Huashu Motion (`src-28`):** Translates `SlowDollyIn`, `CrashZoom`, `WhipPanLeft`/`WhipPanRight`, and `OrbitalArc` into deterministic paused GSAP 3.14.2 easing curves on `window.__timelines[<id>]`, plus optional `--transparent` / `--alpha` WebM or ProRes 4444 overlays for V2 compositing.
 - **Remotion v4 + `21st.dev` (`src-01`, `src-05`):** Mounts real `21st.dev` components (CaMeL scanned) or real product UI captures with `fps`-aware `spring()` and clamped `interpolate()` curves matching the shot motion preset.
 - **Huashu Art Motion (`src-18`):** Maps `mixed_media_pass` (`EditorialPaperCut`, `RisographInk`, ink, woodblock, bauhaus, Kurzgesagt/Vox explainers) into `1.5s` to `4s` high-retention cutaway plates rendered inside offline `bwrap`/`podman --network=none`.
@@ -64,7 +64,7 @@ Assemble complementary lanes onto one unified `vh-edl` timeline (`V1` primary sh
 
 | Narrative Beat | Visual Carrier (`VisualCarrierKind`) | Primary Engine | Alpha / Secondary Pass | Audio & Pacing (`Earshot` / `vh-edl`) |
 |---|---|---|---|---|
-| **Hook / Human / Cinema Plate** | `RealFootage` or `CinemaHeroPlate` | Talking-Head (`vh-polish`) or `$0` `agy` Nano Banana plate (or gated Google Flow Veo 3.1, `src-14`) | Optional `huashu-motion --transparent` kinetic title or subtle film halation (`V2`) | `VOICE` hook + beat drop / `Earshot` riser (`src-22`), `2-4s` hold |
+| **Hook / Human / Cinema Plate** | `RealFootage` or `CinemaHeroPlate` | Talking-Head (`vh-polish`) or `$0` `agy` Nano Banana plate (or an imported clip made elsewhere from a Google Flow plan, `src-14`) | Optional `huashu-motion --transparent` kinetic title or subtle film halation (`V2`) | `VOICE` hook + beat drop / `Earshot` riser (`src-22`), `2-4s` hold |
 | **Real Product UI / Live Demo** | `RealProductCapture` or `Real21stUiComponent` | Remotion v4 + `21st.dev` (`src-01`, `src-05`) mounting real Playwright/Spectacle captures or vetted UI blocks | Optional `huashu-motion --transparent` pointer/callout highlight (`V2`) | Soft UI click SFX on interaction contact frame, `3-5s` readable hold |
 | **Kinetic Title / Beat Drop / Callout** | `IntentionalKineticType` | Huashu Motion (`src-28`, GSAP 3.14.2 + `three.js` r186) full-screen or V2 transparent alpha | Composites directly over `V1` footage or UI capture via `vh-edl` | Locked to `om beats` downbeats and `Earshot` impact hits (`-8 dB` SFX) |
 | **Mixed-Media Cutaway / Explainer** | `MixedMediaCutaway` | Huashu Art Motion (`src-18`, 53 styles + 8 Canvas explainer grammars) | `EditorialPaperCut` or `RisographInk` cutaway (`1.5s-4s` punch-in) | Paper/ink texture SFX + music transition lift (`MUSIC` ducked `-20` to `-24 dB` under speech) |
@@ -78,7 +78,7 @@ Always source visual carriers from lowest cost and highest authenticity upward b
 2. **Real product UI capture or real component (`RealProductCapture` / `Real21stUiComponent`):** Actual shipped app screenshots/recordings captured via Playwright or Spectacle, or real `21st.dev` / workspace UI components populated with real data. Cost: `$0`.
 3. **`$0` `agy` (Google AI Ultra) hero cinema plates (`CinemaHeroPlate`):** Still photographic plates directed with full `CameraOpticsSpec` (camera body, lens, aperture, lighting world) and animated via restrained 2.5D Ken Burns parallax or Huashu Motion depth overlays. Cost: `$0`.
 4. **Tier 0 zero-key open archives (`src-20`):** Public-domain or openly licensed media from Wikimedia Commons, Archive.org, NASA, or Mixkit logged in `ATTRIBUTIONS.md` and `AssetRightsRecord`. Cost: `$0`.
-5. **Approval-gated Google Flow / Veo 3.1 (`src-14`):** Use only when a beat genuinely requires generative human or complex physical motion that stills or real footage cannot supply, after deterministic offline preflight and an explicit single-use `spend` approval in `vh-ledger`.
+5. **Offline Google Flow plan plus an imported clip (`src-14`):** Use only when a beat genuinely requires generative human or complex physical motion that stills or real footage cannot supply. Run the deterministic offline preflight, then import the clip that a person makes in Google Flow or elsewhere. Clipnic's paid Veo call is switched off: Google shut its model down on 22 October 2026, so Clipnic refuses it and nothing is charged.
 
 ## Deterministic Anti-Slop Storyboard Validation
 
